@@ -836,9 +836,9 @@ const UUID_ANY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 // 規則以 reviewKey（問卷的 window.SURVEY.script）為鍵，取自 DM 本的角色分配表：角色性別，以及每一題玩家答哪些選項算適合。
 // question 要和問卷題目文字（或 label）一字不差；新的劇本要能配對，就在這裡加一份。
 type MatchRole = { name: string; gender: '男' | '女'; prefs: Record<string, string[]>; note?: string };
-// multi：複選題（存檔用「, 」串接），勾的任一項在角色的適合清單裡就算符合。
-// bonus：加分題（符合只加半分；不符合不算 ✗，不影響「每題都符合」）。
-type MatchTrait = { key: string; question: string; multi?: boolean; bonus?: boolean };
+// multi：複選題（存檔用「, 」串接），勾的任一項在角色的適合清單裡就算符合。weight：這題符合得幾分（預設 1）。
+// 角色在某題沒有適合的選項時，那題對這個角色不算分、也不算 ✗（neutral）。
+type MatchTrait = { key: string; question: string; multi?: boolean; weight?: number };
 type MatchRule = { gender: string; partner?: string; experience?: string; traits: MatchTrait[]; roles: MatchRole[] };
 export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
   // DM 本：歸屬（家鄉／遠方）→ 夢境、羈絆（戀人／親人；問卷寫「家人」）→ 來信、太陽／星空 → 天空。
@@ -860,7 +860,8 @@ export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
       { name: '貝斯', gender: '女', prefs: { 夢境: ['家鄉', '遠方'], 天空: ['星空'], 來信: ['戀人'] }, note: '虛無主義者（很適合戀愛腦玩家）' },
     ],
   },
-  // DM 本「角色介紹」的適宜性（請勿直接告訴玩家）對到問卷四題。許願池問卷上寫「不一定納入參考」，當加分題；
+  // DM 本「角色介紹」的適宜性對到問卷四題，2026-11-28 店家校正過。許願池最優先：weight 4 比前三題加起來還多，
+  // 前三題只在許願相同時決定誰拿哪個角色。角色沒有對應選項的題目（康斯坦丁的遭小偷）不算符合也不算 ✗。
   // 「我想拿兇手」不寫進規則（repo 公開，寫了等於公開誰是兇手），店家在配對建議看得到玩家勾了什麼。
   北國之春: {
     gender: '性別',
@@ -868,38 +869,37 @@ export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
       { key: '遭小偷', question: '如果今天工作一整天，回家後發現家裡遭小偷了，而且小偷好像躲在櫃子後面，你會', multi: true },
       { key: '事後', question: '事後他被警察逮捕了，就是一個小偷，你會', multi: true },
       { key: '標籤', question: '關於自己的一些標籤', multi: true },
-      { key: '許願', question: '許願池', multi: true, bonus: true },
+      { key: '許願', question: '許願池', multi: true, weight: 4 },
     ],
     roles: [
       { name: '康斯坦丁', gender: '男', note: '酒保；適合愛說話、愛編故事、擅於欺詐的玩家', prefs: {
-        遭小偷: ['開什麼玩笑，我超級會講話，一定是直接跟他說理，感化他'],
         事後: ['欸欸你知道嗎~前幾天我家遭小偷欸...!@#$%'],
-        標籤: ['善於社交', '歡樂'],
+        標籤: ['獨立', '沉穩', '責任感', '老練', '善於社交'],
         許願: ['我要當隱藏的boss'] } },
       { name: '維克多', gender: '男', note: '記者；適合熱愛推理、富有正義感與責任感的玩家', prefs: {
-        遭小偷: ['我的天啊，關上門默默報警，把他堵在家裡~', '先默默觀察，也許對方不是小偷'],
+        遭小偷: ['我的天啊，關上門默默報警，把他堵在家裡~'],
         事後: ['哈哈哈哈看到了吧全世界，我幫社會大眾抓到壞人啦~'],
-        標籤: ['善推理', '責任感', '善於觀察'],
+        標籤: ['善於觀察', '善推理'],
         許願: ['我要瘋狂推理'] } },
       { name: '鮑里斯', gender: '男', note: '退伍老兵；適合比較成熟、承受力較強的玩家（男性情感 C 位）', prefs: {
         遭小偷: ['拔出腰上的長刀，怒氣沖沖大喊死小偷給我出來~'],
         事後: ['什麼大風大浪我沒見過 ? 不就一個小偷而已'],
-        標籤: ['沉穩', '老練', '可靠'],
-        許願: ['我要當C位'] } },
+        標籤: ['歡樂', '直接', '可靠'],
+        許願: ['我要找人吵架', '我要當C位'] } },
       { name: '索菲亞', gender: '女', note: '酒館老闆娘；適合性格獨立、心思細膩的玩家（故事還原 C 位）', prefs: {
-        遭小偷: ['我的天啊，關上門默默報警，把他堵在家裡~', '先默默觀察，也許對方不是小偷'],
+        遭小偷: ['我的天啊，關上門默默報警，把他堵在家裡~', '開什麼玩笑，我超級會講話，一定是直接跟他說理，感化他'],
         事後: ['什麼大風大浪我沒見過 ? 不就一個小偷而已'],
-        標籤: ['獨立', '溫柔', '善於觀察'],
-        許願: ['我要當C位'] } },
+        標籤: ['溫柔'],
+        許願: ['我要瘋狂推理', '我要當C位'] } },
       { name: '尤里希', gender: '女', note: '農婦；適合發言強勢、熱愛撕人的玩家（女性情感 C 位）', prefs: {
         遭小偷: ['拔出腰上的長刀，怒氣沖沖大喊死小偷給我出來~'],
         事後: ['哈哈哈哈看到了吧全世界，我幫社會大眾抓到壞人啦~'],
-        標籤: ['直接', '歡樂'],
+        標籤: ['歡樂', '直接'],
         許願: ['我要找人吵架', '我要當C位'] } },
       { name: '娜塔莉', gender: '女', note: '酒館服務生；適合富有魅力、交流能力強的玩家（支線 BOSS）', prefs: {
-        遭小偷: ['開什麼玩笑，我超級會講話，一定是直接跟他說理，感化他'],
+        遭小偷: ['先默默觀察，也許對方不是小偷'],
         事後: ['欸欸你知道嗎~前幾天我家遭小偷欸...!@#$%'],
-        標籤: ['善於社交', '歡樂'],
+        標籤: ['獨立', '沉穩', '責任感', '老練', '善於社交'],
         許願: ['我要當隱藏的boss'] } },
     ],
   },
@@ -907,7 +907,7 @@ export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
 
 const SURVEY_NAME_LABEL = /稱呼|名字|名稱|暱稱|姓名/;
 // 「男，可接受玩女角」：可以反串，但同性別的角色優先；沒寫可接受就盡量不反串（角色真的不夠才會）。
-const CROSS_PENALTY = 0.5, FORCED_CROSS_PENALTY = 10, NO_ROLE_PENALTY = 100, BONUS_POINTS = 0.5;
+const CROSS_PENALTY = 0.5, FORCED_CROSS_PENALTY = 10, NO_ROLE_PENALTY = 100;
 type SurveyAnswer = { id: string; fields: { label: string; value: string }[] };
 export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
   const answer = (r: SurveyAnswer, label?: string) => label ? (r.fields.find(f => f.label === label)?.value ?? '').trim() : '';
@@ -924,12 +924,12 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
     const checks = rule.traits.map(t => {
       const picked = t.multi ? p.answers[t.key].split(/\s*,\s*/).filter(Boolean) : [p.answers[t.key]];
       const want = role.prefs[t.key] ?? [];
-      return { key: t.key, answer: p.answers[t.key], want, bonus: !!t.bonus,
+      return { key: t.key, answer: p.answers[t.key], want, weight: t.weight ?? 1, neutral: !want.length,
         ok: !!p.answers[t.key] && picked.some(x => want.includes(x)) };
     });
     const crossed = !!p.gender && p.gender !== role.gender;
     const genderNote = !crossed ? '' : p.cross ? '反串（玩家可接受）' : '性別不合（角色不夠分）';
-    const score = checks.reduce((sum, c) => sum + (c.ok ? (c.bonus ? BONUS_POINTS : 1) : 0), 0) - (crossed ? (p.cross ? CROSS_PENALTY : FORCED_CROSS_PENALTY) : 0);
+    const score = checks.reduce((sum, c) => sum + (c.ok ? c.weight : 0), 0) - (crossed ? (p.cross ? CROSS_PENALTY : FORCED_CROSS_PENALTY) : 0);
     return { checks, crossed, genderNote, score };
   };
   // Best total over every way to give each player at most one role (bitmask DP; roles stay ≤ 12).
@@ -969,7 +969,7 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
       return { id: p.id, name: p.name, gender: p.genderText, partner: p.partner, experience: p.experience,
         role: role?.name ?? null, checks: f?.checks ?? [], genderNote: f?.genderNote ?? '',
         // 其他也完全適合的角色（同性別或可反串、每題都符合），店家想換人時參考。
-        alternatives: rule.roles.filter(r => r !== role).filter(r => { const x = fit(p, r); return (!x.crossed || p.cross) && x.checks.every(c => c.ok || c.bonus); }).map(r => r.name) };
+        alternatives: rule.roles.filter(r => r !== role).filter(r => { const x = fit(p, r); return (!x.crossed || p.cross) && x.checks.every(c => c.ok || c.neutral); }).map(r => r.name) };
     }),
     unusedRoles: rule.roles.filter((_, j) => !used.has(j)).map(r => r.name),
   };

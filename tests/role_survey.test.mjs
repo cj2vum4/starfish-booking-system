@@ -242,37 +242,48 @@ const bei = (id, gender, thief, after, tags, wish = []) => ({ id, fields: [
   { label: BQ.thief, value: thief.join(', ') }, { label: BQ.after, value: after.join(', ') },
   { label: BQ.tags, value: tags.join(', ') }, { label: BQ.wish, value: wish.join(', ') }] });
 
-test('北國之春: multi-select answers match any ticked option; the wish list only adds points', async () => {
+test('北國之春: multi-select answers match any ticked option; a question a role has no option for is neither ✓ nor ✗', async () => {
   const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
   const rule = ROLE_MATCH_RULES['北國之春'];
   const r = matchRoles(rule, [
-    bei('話多', '男生', [BT.talk, BT.dumb], [BA.gossip], ['善於社交', '歡樂'], ['我想拿兇手']),
-    bei('偵探', '男生', [BT.watch], [BA.proud], ['善推理', '責任感'], ['我要瘋狂推理']),
-    bei('老兵', '男生', [BT.blade], [BA.calm], ['沉穩', '老練']),
-    bei('細膩', '女生', [BT.police], [BA.scared, BA.calm], ['獨立', '溫柔']),
+    bei('話多', '男生', [BT.dumb], [BA.gossip], ['老練', '責任感'], ['我要當隱藏的boss']),
+    bei('偵探', '男生', [BT.police], [BA.proud], ['善於觀察'], ['我要瘋狂推理']),
+    bei('老兵', '男生', [BT.blade], [BA.calm], ['歡樂'], ['我要找人吵架']),
+    bei('細膩', '女生', [BT.talk], [BA.scared, BA.calm], ['溫柔'], ['我要瘋狂推理']),
     bei('潑辣', '女生', [BT.blade], [BA.proud], ['直接'], ['我要找人吵架']),
-    bei('萬人迷', '女生', [BT.talk], [BA.gossip], ['善於社交'], ['我要當隱藏的boss', '我要當C位']),
+    bei('萬人迷', '女生', [BT.watch], [BA.gossip], ['善於社交'], ['我要當隱藏的boss']),
   ]);
   const by = Object.fromEntries(r.assignments.map(a => [a.name, a]));
   assert.deepEqual(r.assignments.map(a => a.role), ['康斯坦丁', '維克多', '鮑里斯', '索菲亞', '尤里希', '娜塔莉']);
   assert.ok(r.assignments.every(a => a.checks.length === 4 && !a.genderNote));
-  // A wish that maps to nobody (or no wish) is not a miss: 話多 and 老兵 still fit on every question.
-  assert.ok(r.assignments.every(a => a.checks.every(c => c.ok || c.bonus)));
-  assert.deepEqual(by.話多.checks.find(c => c.key === '許願'), { key: '許願', answer: '我想拿兇手', want: ['我要當隱藏的boss'], bonus: true, ok: false });
+  assert.ok(r.assignments.every(a => a.checks.every(c => c.ok || c.neutral)));
+  assert.deepEqual(by.話多.checks.find(c => c.key === '遭小偷'),
+    { key: '遭小偷', answer: BT.dumb, want: [], weight: 1, neutral: true, ok: false });
   assert.equal(by.細膩.checks.find(c => c.key === '事後').ok, true, 'one of two ticked options is enough');
   assert.deepEqual(r.unusedRoles, []);
+});
+
+test('北國之春: the wish list outweighs the three questions before it', async () => {
+  const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
+  const rule = ROLE_MATCH_RULES['北國之春'];
+  // X answers every question like 索菲亞 but wishes to pick fights; Y answers like 尤里希 but wishes to deduce.
+  const r = matchRoles(rule, [
+    bei('X', '女生', [BT.talk], [BA.calm], ['溫柔'], ['我要找人吵架']),
+    bei('Y', '女生', [BT.blade], [BA.proud], ['直接'], ['我要瘋狂推理']),
+  ]);
+  assert.deepEqual(r.assignments.map(a => a.role), ['尤里希', '索菲亞']);
 });
 
 test('北國之春: 「我是女生，如果必要我願意反串」 reads as a woman who accepts a male role', async () => {
   const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
   const rule = ROLE_MATCH_RULES['北國之春'];
   const r = matchRoles(rule, [
-    bei('a', '我是女生，如果必要我願意反串', [BT.watch], [BA.proud], ['善推理']),
-    bei('b', '女生', [BT.police], [BA.calm], ['獨立']),
-    bei('c', '女生', [BT.blade], [BA.proud], ['直接']),
-    bei('d', '女生', [BT.talk], [BA.gossip], ['善於社交']),
-    bei('e', '我是男生，如果必要我願意反串', [BT.blade], [BA.calm], ['老練']),
-    bei('f', '男生', [BT.talk], [BA.gossip], ['歡樂']),
+    bei('a', '我是女生，如果必要我願意反串', [BT.police], [BA.proud], ['善於觀察'], ['我要瘋狂推理']),
+    bei('b', '女生', [BT.talk], [BA.calm], ['溫柔'], ['我要當C位']),
+    bei('c', '女生', [BT.blade], [BA.proud], ['直接'], ['我要找人吵架']),
+    bei('d', '女生', [BT.watch], [BA.gossip], ['善於社交'], ['我要當隱藏的boss']),
+    bei('e', '我是男生，如果必要我願意反串', [BT.blade], [BA.calm], ['可靠'], ['我要找人吵架']),
+    bei('f', '男生', [BT.dumb], [BA.gossip], ['老練'], ['我要當隱藏的boss']),
   ]);
   const by = Object.fromEntries(r.assignments.map(x => [x.name, x]));
   assert.equal(by.a.role, '維克多');
