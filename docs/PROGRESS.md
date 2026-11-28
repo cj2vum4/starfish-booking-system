@@ -11,6 +11,8 @@
   `matchRoles` 多回 `maxScore`、`weights`、`crossPenalty`，每人 `score`、`penalty`、`ranking`（放在每個角色的得分，不含硬反串），每題 `points`。
 - **LIFF 配對建議**：上方說明計分方式（各題幾分、反串扣幾分、全場總分最高）；每人顯示「得分 x / 滿分」與每題得分，
   以及「放在各角色的得分」，看得出為什麼沒拿到自己最高分的角色。
+- **上線（11/28）**：0044 由 Claude 以連接器套用，`role_survey_session_notice.sql` 的檢查在正式資料庫 PASS（全部回滾）；
+  api v54＝`14dd5ee`（SHA-256 a4a2ecda… 與 GitHub 一致），`/public/records` 200、`/me` 401。
 - 需要真人實測：下一場問卷收齊時，店家 OA 收到的通知有預計分配；點連結看到得分。
 
 ## 角色問卷配對：加《北國之春》（2026-11-28）
