@@ -258,7 +258,13 @@ test('北國之春: multi-select answers match any ticked option; a question a r
   assert.ok(r.assignments.every(a => a.checks.length === 4 && !a.genderNote));
   assert.ok(r.assignments.every(a => a.checks.every(c => c.ok || c.neutral)));
   assert.deepEqual(by.話多.checks.find(c => c.key === '遭小偷'),
-    { key: '遭小偷', answer: BT.dumb, want: [], weight: 1, neutral: true, ok: false });
+    { key: '遭小偷', answer: BT.dumb, want: [], weight: 1, neutral: true, ok: false, points: 0 });
+  // Why: the score on the given role, point by point, and what the player would score on every other role.
+  assert.equal(r.maxScore, 7);
+  assert.deepEqual([by.話多.score, by.話多.penalty, by.話多.checks.map(c => c.points)], [6, 0, [0, 1, 1, 4]]);
+  assert.deepEqual(by.話多.ranking[0], { role: '康斯坦丁', score: 6, crossed: false });
+  assert.ok(by.話多.ranking.every(x => !x.crossed), 'roles he would only play by force are left out');
+  assert.deepEqual(r.weights, { 遭小偷: 1, 事後: 1, 標籤: 1, 許願: 4 });
   assert.equal(by.細膩.checks.find(c => c.key === '事後').ok, true, 'one of two ticked options is enough');
   assert.deepEqual(r.unusedRoles, []);
 });
@@ -333,4 +339,37 @@ test('a full session is announced to the store from the store OA with a link to 
   assert.ok(text.includes('看配對建議'));
   assert.ok(notificationText({ kind: 'role_survey_complete', script: '王座', play_date: '2026-10-25', count: 7, players: 7 }).includes('看回覆'));
   assert.ok(ADMIN_NOTIFICATION_KINDS.has('role_survey_complete'));
+});
+
+test('a full session of a script with a rule lists the planned roles, one line per player', async () => {
+  const { notificationText, deliverNotifications } = await import('../supabase/functions/api/index.ts');
+  const text = notificationText({ kind: 'role_survey_complete', script: '北國之春', play_date: '2026-11-28', count: 6, players: 6,
+    assignments: [{ name: '吳尚儒', role: '維克多', note: '' }, { name: 'Celine', role: '康斯坦丁', note: '反串' }, { name: '', role: null, note: '' }] });
+  assert.equal(text, '【角色問卷收齊】《北國之春》11/28（週六）場次的問卷收到 6 份了（6 人本）\n\n預計分配：\n'
+    + '吳尚儒 維克多\nCeline 康斯坦丁（反串）\n（沒填名字） （沒分到）\n\n'
+    + `為什麼這樣分（得分）、要改分配：https://liff.line.me/2011840025-6cuU9x8P?view=surveys&script=${encodeURIComponent('北國之春')}&date=2026-11-28`);
+
+  // Delivery reads that session's answers and runs the same matching as the store page.
+  const run = (session) => {
+    const pushed = [], asked = [];
+    const payload = { kind: 'role_survey_complete', script: '北國之春', play_date: '2026-11-28', count: 2, players: 6 };
+    const fetcher = async (url, opts = {}) => {
+      if (url === 'https://api.line.me/v2/bot/message/push') { pushed.push(JSON.parse(opts.body).messages[0].text); return new Response('{}'); }
+      const name = url.split('/rpc/')[1], args = JSON.parse(opts.body);
+      if (name === 'claim_notifications') return Response.json(pushed.length || asked.length ? [] : [{ id: 'n', line_user_id: 'U', friend_status: 'active', retry_key: 'k', payload }]);
+      if (name === 'system_role_survey_session') { asked.push(args); return session(); }
+      return Response.json({ ok: true });
+    };
+    return { pushed, asked, settings: { supabaseUrl: 'https://db.invalid', serviceKey: 'k', allowedOrigins: [], lineAccessToken: 't', fetcher } };
+  };
+  const ok = run(() => Response.json([bei('潑辣', '女生', [BT.blade], [BA.proud], ['直接'], ['我要找人吵架']),
+    bei('偵探', '我是女生，如果必要我願意反串', [BT.police], [BA.proud], ['善於觀察'], ['我要瘋狂推理'])]));
+  await deliverNotifications(ok.settings);
+  assert.deepEqual(ok.asked, [{ p_script: '北國之春', p_play_date: '2026-11-28' }]);
+  assert.match(ok.pushed[0], /預計分配：\n潑辣 尤里希\n偵探 維克多（反串）\n/);
+  // The database cannot be read: the notice still goes out, with just the link.
+  const down = run(() => new Response('{}', { status: 500 }));
+  await deliverNotifications(down.settings);
+  assert.equal(down.pushed.length, 1);
+  assert.ok(!down.pushed[0].includes('預計分配') && down.pushed[0].includes('看配對建議'));
 });

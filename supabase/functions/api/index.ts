@@ -533,7 +533,11 @@ export function notificationText(p: Record<string, any>, liffId = DEFAULT_LIFF_I
     case 'role_survey_complete': {
       const day = taipeiFormat({ month: 'numeric', day: 'numeric', weekday: 'short' }).format(new Date(`${p.play_date}T12:00:00+08:00`));
       const rule = ROLE_MATCH_RULES[p.script] ? '看配對建議' : '看回覆';
-      return `【角色問卷收齊】《${p.script}》${day}場次的問卷收到 ${p.count} 份了（${p.players} 人本）\n${rule}：https://liff.line.me/${liffId}?view=surveys&script=${encodeURIComponent(p.script)}&date=${p.play_date}`;
+      // 送出時算好的預計分配（deliverNotifications 補進 payload），一行「名字 角色」。
+      const plan = Array.isArray(p.assignments) && p.assignments.length
+        ? '\n\n預計分配：\n' + p.assignments.map((a: Record<string, any>) =>
+          `${a.name || '（沒填名字）'} ${a.role ?? '（沒分到）'}${a.note ? `（${a.note}）` : ''}`).join('\n') + '\n\n為什麼這樣分（得分）、要改分配' : `\n${rule}`;
+      return `【角色問卷收齊】《${p.script}》${day}場次的問卷收到 ${p.count} 份了（${p.players} 人本）${plan}：https://liff.line.me/${liffId}?view=surveys&script=${encodeURIComponent(p.script)}&date=${p.play_date}`;
     }
     case 'binding_rejected':
       return `【綁定未通過】店家沒有通過「${p.record_name}」的綁定。名字選錯的話可以重新申請，有問題請直接在聊天室留言。\n重新申請：https://liff.line.me/${liffId}?view=veteran`;
@@ -557,13 +561,25 @@ function pushText(settings: Settings, token: string, to: string, text: string, r
 // or its monthly free messages are used up (429). The players' OA sends it instead.
 const ADMIN_OA_FALLBACK = new Set([400, 401, 403, 404, 429]);
 
+// 角色問卷收齊：有配對規則的劇本，把那一場的建議分配算好放進通知。讀不到就照舊只送連結。
+async function withSurveyPlan(settings: Settings, p: Record<string, any>) {
+  const rule = p?.kind === 'role_survey_complete' ? ROLE_MATCH_RULES[p.script] : undefined;
+  if (!rule) return p;
+  try {
+    const responses = camel(await rpc(settings, 'system_role_survey_session', { p_script: p.script, p_play_date: p.play_date })) as SurveyAnswer[];
+    if (!responses.length) return p;
+    const match = matchRoles(rule, responses);
+    return { ...p, assignments: match.assignments.map(a => ({ name: a.name, role: a.role, note: a.genderNote.startsWith('性別不合') ? '性別不合' : a.genderNote ? '反串' : '' })) };
+  } catch { return p; }
+}
+
 // Sends queued notifications. LINE's retry key makes a resend after a timeout a no-op.
 export async function deliverNotifications(settings: Settings, limit = 20) {
   if (!settings.lineAccessToken) return { sent: 0, skipped: 0, failed: 0 };
   const batch = await rpc<Record<string, any>[]>(settings, 'claim_notifications', { p_limit: limit });
   const tally = { sent: 0, skipped: 0, failed: 0 };
   for (const n of batch) {
-    const text = notificationText(n.payload, settings.liffId ?? DEFAULT_LIFF_ID);
+    const text = notificationText(await withSurveyPlan(settings, n.payload), settings.liffId ?? DEFAULT_LIFF_ID);
     // friend_status is about the players' OA; the store's OA is tried regardless.
     const viaAdmin = Boolean(settings.adminLineAccessToken) && ADMIN_NOTIFICATION_KINDS.has(n.payload?.kind);
     let result: 'sent' | 'skipped' | 'failed', error: string | null = null;
@@ -924,13 +940,14 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
     const checks = rule.traits.map(t => {
       const picked = t.multi ? p.answers[t.key].split(/\s*,\s*/).filter(Boolean) : [p.answers[t.key]];
       const want = role.prefs[t.key] ?? [];
-      return { key: t.key, answer: p.answers[t.key], want, weight: t.weight ?? 1, neutral: !want.length,
-        ok: !!p.answers[t.key] && picked.some(x => want.includes(x)) };
+      const ok = !!p.answers[t.key] && picked.some(x => want.includes(x));
+      return { key: t.key, answer: p.answers[t.key], want, weight: t.weight ?? 1, neutral: !want.length, ok, points: ok ? t.weight ?? 1 : 0 };
     });
     const crossed = !!p.gender && p.gender !== role.gender;
     const genderNote = !crossed ? '' : p.cross ? '反串（玩家可接受）' : '性別不合（角色不夠分）';
-    const score = checks.reduce((sum, c) => sum + (c.ok ? c.weight : 0), 0) - (crossed ? (p.cross ? CROSS_PENALTY : FORCED_CROSS_PENALTY) : 0);
-    return { checks, crossed, genderNote, score };
+    const penalty = crossed ? (p.cross ? CROSS_PENALTY : FORCED_CROSS_PENALTY) : 0;
+    const score = checks.reduce((sum, c) => sum + c.points, 0) - penalty;
+    return { checks, crossed, genderNote, penalty, score };
   };
   // Best total over every way to give each player at most one role (bitmask DP; roles stay ≤ 12).
   const R = rule.roles.length, full = 1 << R;
@@ -960,14 +977,23 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
     if (j >= 0) mask &= ~(1 << j);
   }
   const used = new Set(given.filter(j => j >= 0));
+  // 為什麼這樣分：每人在被分到的角色上得幾分（每題分數、反串扣分），以及他放在每個角色上各幾分（不含硬反串）。
+  const maxScore = rule.traits.reduce((sum, t) => sum + (t.weight ?? 1), 0);
   return {
+    maxScore,
     roles: rule.roles.map(r => ({ name: r.name, gender: r.gender, note: r.note ?? '', prefs: r.prefs })),
     traits: rule.traits.map(t => t.key),
+    weights: Object.fromEntries(rule.traits.map(t => [t.key, t.weight ?? 1])),
+    crossPenalty: CROSS_PENALTY,
     assignments: players.map((p, i) => {
       const role = given[i] >= 0 ? rule.roles[given[i]] : null;
       const f = role ? fit(p, role) : null;
+      const ranking = rule.roles.map(r => ({ role: r.name, ...fit(p, r) }))
+        .filter(x => !x.crossed || p.cross || x.role === role?.name)
+        .map(x => ({ role: x.role, score: x.score, crossed: x.crossed })).sort((a, b) => b.score - a.score);
       return { id: p.id, name: p.name, gender: p.genderText, partner: p.partner, experience: p.experience,
         role: role?.name ?? null, checks: f?.checks ?? [], genderNote: f?.genderNote ?? '',
+        score: f?.score ?? null, penalty: f?.penalty ?? 0, ranking,
         // 其他也完全適合的角色（同性別或可反串、每題都符合），店家想換人時參考。
         alternatives: rule.roles.filter(r => r !== role).filter(r => { const x = fit(p, r); return (!x.crossed || p.cross) && x.checks.every(c => c.ok || c.neutral); }).map(r => r.name) };
     }),
