@@ -230,6 +230,58 @@ test('群星: fewer answers than roles leave roles open; extra answers (a duplic
   assert.equal(blank.assignments[0].name, '');
 });
 
+// ---- 配對：北國之春（複選題、許願池加分、「我是男生，如果必要我願意反串」）----
+const BQ = { thief: '如果今天工作一整天，回家後發現家裡遭小偷了，而且小偷好像躲在櫃子後面，你會',
+  after: '事後他被警察逮捕了，就是一個小偷，你會', tags: '關於自己的一些標籤', wish: '許願池' };
+const BT = { blade: '拔出腰上的長刀，怒氣沖沖大喊死小偷給我出來~', police: '我的天啊，關上門默默報警，把他堵在家裡~',
+  dumb: '哈哈哈哈哈哈我怎麼可能會發現啦我那麼呆', watch: '先默默觀察，也許對方不是小偷', talk: '開什麼玩笑，我超級會講話，一定是直接跟他說理，感化他' };
+const BA = { proud: '哈哈哈哈看到了吧全世界，我幫社會大眾抓到壞人啦~', scared: '嚇鼠@@沒有一個禮拜我是緩不過來的',
+  calm: '什麼大風大浪我沒見過 ? 不就一個小偷而已', gossip: '欸欸你知道嗎~前幾天我家遭小偷欸...!@#$%' };
+const bei = (id, gender, thief, after, tags, wish = []) => ({ id, fields: [
+  { label: '該如何稱呼您', value: id }, { label: '性別', value: gender }, { label: '遊玩日期', value: '2026-12-05' },
+  { label: BQ.thief, value: thief.join(', ') }, { label: BQ.after, value: after.join(', ') },
+  { label: BQ.tags, value: tags.join(', ') }, { label: BQ.wish, value: wish.join(', ') }] });
+
+test('北國之春: multi-select answers match any ticked option; the wish list only adds points', async () => {
+  const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
+  const rule = ROLE_MATCH_RULES['北國之春'];
+  const r = matchRoles(rule, [
+    bei('話多', '男生', [BT.talk, BT.dumb], [BA.gossip], ['善於社交', '歡樂'], ['我想拿兇手']),
+    bei('偵探', '男生', [BT.watch], [BA.proud], ['善推理', '責任感'], ['我要瘋狂推理']),
+    bei('老兵', '男生', [BT.blade], [BA.calm], ['沉穩', '老練']),
+    bei('細膩', '女生', [BT.police], [BA.scared, BA.calm], ['獨立', '溫柔']),
+    bei('潑辣', '女生', [BT.blade], [BA.proud], ['直接'], ['我要找人吵架']),
+    bei('萬人迷', '女生', [BT.talk], [BA.gossip], ['善於社交'], ['我要當隱藏的boss', '我要當C位']),
+  ]);
+  const by = Object.fromEntries(r.assignments.map(a => [a.name, a]));
+  assert.deepEqual(r.assignments.map(a => a.role), ['康斯坦丁', '維克多', '鮑里斯', '索菲亞', '尤里希', '娜塔莉']);
+  assert.ok(r.assignments.every(a => a.checks.length === 4 && !a.genderNote));
+  // A wish that maps to nobody (or no wish) is not a miss: 話多 and 老兵 still fit on every question.
+  assert.ok(r.assignments.every(a => a.checks.every(c => c.ok || c.bonus)));
+  assert.deepEqual(by.話多.checks.find(c => c.key === '許願'), { key: '許願', answer: '我想拿兇手', want: [], bonus: true, ok: false });
+  assert.equal(by.細膩.checks.find(c => c.key === '事後').ok, true, 'one of two ticked options is enough');
+  assert.deepEqual(r.unusedRoles, []);
+});
+
+test('北國之春: 「我是女生，如果必要我願意反串」 reads as a woman who accepts a male role', async () => {
+  const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
+  const rule = ROLE_MATCH_RULES['北國之春'];
+  const r = matchRoles(rule, [
+    bei('a', '我是女生，如果必要我願意反串', [BT.watch], [BA.proud], ['善推理']),
+    bei('b', '女生', [BT.police], [BA.calm], ['獨立']),
+    bei('c', '女生', [BT.blade], [BA.proud], ['直接']),
+    bei('d', '女生', [BT.talk], [BA.gossip], ['善於社交']),
+    bei('e', '我是男生，如果必要我願意反串', [BT.blade], [BA.calm], ['老練']),
+    bei('f', '男生', [BT.talk], [BA.gossip], ['歡樂']),
+  ]);
+  const by = Object.fromEntries(r.assignments.map(x => [x.name, x]));
+  assert.equal(by.a.role, '維克多');
+  assert.equal(by.a.genderNote, '反串（玩家可接受）');
+  assert.equal(by.e.role, '鮑里斯');
+  assert.equal(by.e.genderNote, '');
+  assert.ok(r.assignments.every(x => !x.genderNote.startsWith('性別不合')));
+});
+
 test('store pages: sessions say whether a script can be matched; match picks by date or ticked answers; assign applies all at once', async () => {
   const picked = [answer('11111111-1111-4111-8111-111111111111', '阿北', '男', '家鄉', '星空', '戀人')];
   const b = backend({ answer: name => name === 'admin_role_survey_sessions'

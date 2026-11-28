@@ -59,7 +59,7 @@
   .pick-bar { position:fixed; left:0; right:0; bottom:0; padding:12px 16px calc(12px + env(safe-area-inset-bottom));
     background:var(--bg); border-top:1px solid var(--line); }
   .pick-bar button { max-width:448px; margin:0 auto; }
-  .fit { font-size:13px; padding:2px 8px; border-radius:999px; background:var(--soft); white-space:nowrap; }
+  .fit { font-size:13px; padding:2px 8px; border-radius:12px; background:var(--soft); overflow-wrap:anywhere; }
   .fit.no { background:var(--chip); color:var(--warn); }
   .friend-bar { border-color:var(--accent); background:var(--soft); }
   .game-card { display:flex; gap:12px; align-items:flex-start; text-align:left; background:var(--card); color:var(--fg);
@@ -741,7 +741,8 @@
         <div><b>${esc(a.name || '（沒填名字）')}</b> <span class="tag">${esc(a.gender || '沒填性別')}</span>
           ${r.assignedRole ? `<span class="tag ok">目前：${esc(r.assignedRole)}</span>` : ''}</div>
         <select data-assign="${esc(a.id)}">${roleOptions(a.role)}</select>
-        ${a.role ? `<div class="chips wrap">${a.checks.map(c => `<span class="fit${c.ok ? '' : ' no'}">${c.ok ? '✓' : '✗'} ${esc(c.key)}：${esc(c.answer || '沒填')}${c.ok ? '' : `（角色是${esc(c.want.join('／'))}）`}</span>`).join('')}</div>`
+        ${a.role ? `<div class="chips wrap">${a.checks.map(c => c.bonus && !c.ok ? `<span class="fit">・ ${esc(c.key)}：${esc(c.answer || '沒填')}</span>`
+            : `<span class="fit${c.ok ? '' : ' no'}">${c.ok ? '✓' : '✗'} ${esc(c.key)}：${esc(c.answer || '沒填')}${c.ok ? '' : `（角色是${esc(c.want.join('／'))}）`}</span>`).join('')}</div>`
           : '<div class="error">沒分到角色（回覆比角色多，可能有人填了兩次）</div>'}
         ${a.genderNote ? `<div class="${a.genderNote.startsWith('性別不合') ? 'error' : 'muted'}">⚠ ${esc(a.genderNote)}</div>` : ''}
         ${a.alternatives.length ? `<div class="muted">也完全適合：${esc(a.alternatives.join('、'))}</div>` : ''}
@@ -749,7 +750,7 @@
           ? `<div class="muted">${esc([a.partner && `另一半：${a.partner}`, a.experience && `玩過：${a.experience}`].filter(Boolean).join('・'))}</div>` : ''}
       </div>`;
     };
-    const fits = match.assignments.filter(a => a.role && a.checks.every(c => c.ok) && !a.genderNote.startsWith('性別不合')).length;
+    const fits = match.assignments.filter(a => a.role && a.checks.every(c => c.ok || c.bonus) && !a.genderNote.startsWith('性別不合')).length;
     render(`<h2>${esc(title)}</h2>
       <div class="card stack"><b>建議分配：${fits}/${match.assignments.length} 人每題都符合</b>
         <div class="muted">依每位玩家的性別與問卷答案，算出整場最合適的分配（同性別優先，可接受反串的才會反串）。
@@ -758,7 +759,7 @@
       ${match.assignments.map(row).join('')}
       <details class="card"><summary class="link">角色分配表</summary>
         ${match.roles.map(r => `<div style="margin-top:8px"><b>${esc(r.name)}</b>（${esc(r.gender)}）${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}
-          <div class="muted">${match.traits.map(k => `${esc(k)}：${esc((r.prefs[k] || []).join('／'))}`).join('・')}</div></div>`).join('')}
+          <div class="muted">${match.traits.filter(k => (r.prefs[k] || []).length).map(k => `${esc(k)}：${esc(r.prefs[k].join('／'))}`).join('・')}</div></div>`).join('')}
       </details>
       <div id="mErr" class="error" hidden></div>
       <div class="stack"><button id="mApply">套用這個分配</button>${back}${homeBtn}</div>`);
