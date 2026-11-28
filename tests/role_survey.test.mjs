@@ -258,7 +258,7 @@ test('北國之春: multi-select answers match any ticked option; the wish list 
   assert.ok(r.assignments.every(a => a.checks.length === 4 && !a.genderNote));
   // A wish that maps to nobody (or no wish) is not a miss: 話多 and 老兵 still fit on every question.
   assert.ok(r.assignments.every(a => a.checks.every(c => c.ok || c.bonus)));
-  assert.deepEqual(by.話多.checks.find(c => c.key === '許願'), { key: '許願', answer: '我想拿兇手', want: [], bonus: true, ok: false });
+  assert.deepEqual(by.話多.checks.find(c => c.key === '許願'), { key: '許願', answer: '我想拿兇手', want: ['我要當隱藏的boss'], bonus: true, ok: false });
   assert.equal(by.細膩.checks.find(c => c.key === '事後').ok, true, 'one of two ticked options is enough');
   assert.deepEqual(r.unusedRoles, []);
 });
