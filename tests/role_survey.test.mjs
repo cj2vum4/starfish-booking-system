@@ -299,6 +299,61 @@ test('北國之春: 「我是女生，如果必要我願意反串」 reads as a 
   assert.ok(r.assignments.every(x => !x.genderNote.startsWith('性別不合')));
 });
 
+// ---- 配對：孤城（優先角色 ×3、默契組、反串只在必要時）----
+const GQ = { gender: '您的生理性別是？', mate: '您抽中了七天六夜豪華遊輪之旅，並且可以帶一位旅伴出席，您會想找誰一起呢？',
+  cut: '您抵達了港口準備登船，此時在排隊人龍的最後方，有個人悠悠哉哉越過隊伍直接上船，您認為他/她可以插隊的原因是？',
+  room: '順利上了船準備前往房間，您希望自己的房間可以離什麼設施最近？' };
+const GO = { love: '想找機會告白的曖昧對象', family: '辛辛苦苦養大我們的家人', friend: '當我們垃圾桶的摯友閨蜜', alone: '我想自己一個人享受旅行',
+  paid: '因為額外多付錢', late: '是個遲到的船員', aboard: '旅伴已經在船上',
+  deck: '甲板，隨時能去吹吹海風', food: '餐廳，我這個人不能餓到', casino: '賭場，小賭怡情大賭刺激', bar: '酒吧，誰不期待一場邂逅' };
+const gc = (id, gender, mate, cut, room) => ({ id, fields: [{ label: '您在社群(DC/LINE)裡的名字是？', value: id },
+  { label: GQ.gender, value: gender }, { label: GQ.mate, value: mate }, { label: GQ.cut, value: cut }, { label: GQ.room, value: room }] });
+const gcSession = [
+  gc('A', '男', GO.alone, GO.aboard, GO.deck), gc('B', '男', GO.family, GO.paid, GO.food), gc('C', '女', GO.love, GO.aboard, GO.bar),
+  gc('D', '男', GO.love, GO.late, GO.casino), gc('E', '男', GO.love, GO.paid, GO.deck),
+  gc('F', '女', GO.family, GO.late, GO.casino), gc('G', '女', GO.friend, GO.paid, GO.deck)];
+
+test('孤城: 蔣古城、夜神、麗麗娜依 go first; the other four are paired by an answer they share', async () => {
+  const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
+  const r = matchRoles(ROLE_MATCH_RULES['孤城'], gcSession);
+  const by = Object.fromEntries(r.assignments.map(a => [a.name, a]));
+  assert.deepEqual(r.assignments.map(a => a.role), ['夜神', '蔣古城', '麗麗娜依', '鐵男', '陳懷安', '柳湘人', '樓小蘭']);
+  // D and E both want to confess; D goes with F (same 插隊 and 房間), E with G (same 插隊 and 房間).
+  assert.deepEqual(by.D.pair, { role: '柳湘人', with: 'F', points: 1,
+    matched: [{ key: '插隊', answer: GO.late }, { key: '房間', answer: GO.casino }] });
+  assert.deepEqual([by.D.score, by.D.max], [2, 2], '鐵男 counts 旅伴 only, plus half the pair bonus');
+  assert.deepEqual([by.B.score, by.B.max, by.G.max], [3, 3, 1]);
+  assert.deepEqual([by.A.score, by.A.max, by.A.pair], [6, 6, null], 'a priority role scores ×3 and has no pair');
+  assert.equal(by.G.checks.every(c => c.neutral), true, '樓小蘭 has no question of her own');
+  assert.ok(r.assignments.every(a => !a.genderNote));
+  assert.deepEqual(r.pairs, { bonus: 2, questions: ['旅伴', '插隊', '房間'], groups: [['鐵男', '柳湘人'], ['樓小蘭', '陳懷安']] });
+});
+
+test('孤城: only as many players cross as the head count needs, and only those who accept it', async () => {
+  const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
+  const rule = ROLE_MATCH_RULES['孤城'];
+  // 3 men, 4 women for 4 male roles: one woman plays a man — the one who accepts it.
+  const r = matchRoles(rule, [gcSession[0], gcSession[1], gcSession[2], gcSession[3], gcSession[5], gcSession[6],
+    gc('H', '女，可接受玩男角', GO.love, GO.paid, GO.deck)]);
+  const by = Object.fromEntries(r.assignments.map(a => [a.name, a]));
+  assert.deepEqual([by.H.role, by.H.genderNote], ['陳懷安', '反串（玩家可接受）']);
+  assert.equal(r.assignments.filter(a => a.genderNote).length, 1);
+  // A man perfect for 麗麗娜依 who accepts crossing still plays a man when the head count does not need it.
+  const m = matchRoles(rule, [gc('X', '男，可接受玩女角', GO.love, GO.aboard, GO.deck), ...gcSession.slice(1)]);
+  assert.ok(m.assignments.every(a => !a.genderNote));
+});
+
+test('孤城: few answers leave a pair half empty; many answers (more than can be searched exactly) still give each role once', async () => {
+  const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
+  const rule = ROLE_MATCH_RULES['孤城'];
+  const few = matchRoles(rule, [gcSession[3]]);
+  assert.equal(few.assignments[0].pair.with, null);
+  const many = matchRoles(rule, [...gcSession, ...gcSession.map(x => ({ ...x, id: x.id + '2' })), gc('Z', '女', GO.friend, GO.late, GO.bar)]);
+  const roles = many.assignments.map(a => a.role).filter(Boolean);
+  assert.equal(roles.length, 7);
+  assert.equal(new Set(roles).size, 7);
+});
+
 test('store pages: sessions say whether a script can be matched; match picks by date or ticked answers; assign applies all at once', async () => {
   const picked = [answer('11111111-1111-4111-8111-111111111111', '阿北', '男', '家鄉', '星空', '戀人')];
   const b = backend({ answer: name => name === 'admin_role_survey_sessions'

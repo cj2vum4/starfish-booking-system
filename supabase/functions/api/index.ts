@@ -851,11 +851,15 @@ const UUID_ANY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 // ---- 角色問卷配對：同一場次的回覆依劇本的角色分配表，算出整場最合適的分配 ------------------------
 // 規則以 reviewKey（問卷的 window.SURVEY.script）為鍵，取自 DM 本的角色分配表：角色性別，以及每一題玩家答哪些選項算適合。
 // question 要和問卷題目文字（或 label）一字不差；新的劇本要能配對，就在這裡加一份。
-type MatchRole = { name: string; gender: '男' | '女'; prefs: Record<string, string[]>; note?: string };
+// weight：優先角色（先決定誰拿）每題分數乘這個倍數。
+type MatchRole = { name: string; gender: '男' | '女'; prefs: Record<string, string[]>; note?: string; weight?: number };
 // multi：複選題（存檔用「, 」串接），勾的任一項在角色的適合清單裡就算符合。weight：這題符合得幾分（預設 1）。
 // 角色在某題沒有適合的選項時，那題對這個角色不算分、也不算 ✗（neutral）。
 type MatchTrait = { key: string; question: string; multi?: boolean; weight?: number };
-type MatchRule = { gender: string; partner?: string; experience?: string; traits: MatchTrait[]; roles: MatchRole[] };
+// pairs：默契組。同一組的兩個角色，分到的兩人在 questions 任一題選得一樣就加 bonus（兩人各記一半）。
+type MatchPairs = { bonus: number; questions: { key: string; question: string }[]; groups: [string, string][] };
+// crossPenalty：可接受反串的玩家去反串扣幾分（預設 0.5，只在同分時偏好同性別）；有優先角色倍數的劇本要調高，免得為了加分大量反串。
+type MatchRule = { gender: string; partner?: string; experience?: string; traits: MatchTrait[]; roles: MatchRole[]; pairs?: MatchPairs; crossPenalty?: number };
 export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
   // DM 本：歸屬（家鄉／遠方）→ 夢境、羈絆（戀人／親人；問卷寫「家人」）→ 來信、太陽／星空 → 天空。
   群星: {
@@ -919,11 +923,44 @@ export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
         許願: ['我要當隱藏的boss'] } },
     ],
   },
+  // 店家給的邏輯（2026-11-28）：先決定蔣古城、夜神、麗麗娜依（優先角色，每題分數 ×3），
+  // 剩下四人靠「默契」：鐵男＋柳湘人、樓小蘭＋陳懷安各一組，兩人在旅伴／插隊／房間任一題選得一樣就算配對成功。
+  孤城: {
+    gender: '您的生理性別是？',
+    crossPenalty: 6,  // 優先角色一題就 3 分：反串扣 6 才不會為了加分多排人反串（舊資料模擬：多出的反串 4→0 人次）
+    partner: '一同入住的旅客中有您的另一半嗎？如有請留下他/她在LINE裡的名字',
+    experience: '您玩過多少劇本呢？',
+    traits: [
+      { key: '旅伴', question: '您抽中了七天六夜豪華遊輪之旅，並且可以帶一位旅伴出席，您會想找誰一起呢？' },
+      { key: '插隊', question: '您抵達了港口準備登船，此時在排隊人龍的最後方，有個人悠悠哉哉越過隊伍直接上船，您認為他/她可以插隊的原因是？' },
+    ],
+    pairs: {
+      bonus: 2,
+      questions: [
+        { key: '旅伴', question: '您抽中了七天六夜豪華遊輪之旅，並且可以帶一位旅伴出席，您會想找誰一起呢？' },
+        { key: '插隊', question: '您抵達了港口準備登船，此時在排隊人龍的最後方，有個人悠悠哉哉越過隊伍直接上船，您認為他/她可以插隊的原因是？' },
+        { key: '房間', question: '順利上了船準備前往房間，您希望自己的房間可以離什麼設施最近？' },
+      ],
+      groups: [['鐵男', '柳湘人'], ['樓小蘭', '陳懷安']],
+    },
+    roles: [
+      { name: '蔣古城', gender: '男', weight: 3, note: '地主書生（優先）', prefs: {
+        旅伴: ['辛辛苦苦養大我們的家人', '我想自己一個人享受旅行'] } },
+      { name: '夜神', gender: '男', weight: 3, note: '孤城土匪（優先）', prefs: {
+        旅伴: ['我想自己一個人享受旅行'], 插隊: ['旅伴已經在船上'] } },
+      { name: '麗麗娜依', gender: '女', weight: 3, note: '被綁票姑娘（優先）', prefs: {
+        旅伴: ['想找機會告白的曖昧對象'], 插隊: ['旅伴已經在船上'] } },
+      { name: '鐵男', gender: '男', note: '保安團隊長（和柳湘人一組）', prefs: { 旅伴: ['想找機會告白的曖昧對象'] } },
+      { name: '柳湘人', gender: '女', note: '大明報記者（和鐵男一組）', prefs: { 旅伴: ['辛辛苦苦養大我們的家人'] } },
+      { name: '陳懷安', gender: '男', note: '走馬幫商販（和樓小蘭一組）', prefs: { 旅伴: ['想找機會告白的曖昧對象'] } },
+      { name: '樓小蘭', gender: '女', note: '考古隊員（和陳懷安一組）', prefs: {} },
+    ],
+  },
 };
 
 const SURVEY_NAME_LABEL = /稱呼|名字|名稱|暱稱|姓名/;
 // 「男，可接受玩女角」：可以反串，但同性別的角色優先；沒寫可接受就盡量不反串（角色真的不夠才會）。
-const CROSS_PENALTY = 0.5, FORCED_CROSS_PENALTY = 10, NO_ROLE_PENALTY = 100;
+const CROSS_PENALTY = 0.5, FORCED_CROSS_PENALTY = 10, NO_ROLE_PENALTY = 100, PAIR_EXACT_LIMIT = 9;
 type SurveyAnswer = { id: string; fields: { label: string; value: string }[] };
 export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
   const answer = (r: SurveyAnswer, label?: string) => label ? (r.fields.find(f => f.label === label)?.value ?? '').trim() : '';
@@ -934,66 +971,127 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
     const nameField = r.fields.find(f => SURVEY_NAME_LABEL.test(f.label) && f.label !== rule.partner);
     return { id: r.id, name: (nameField?.value ?? '').trim(), gender, genderText, cross: /可接受|可反串|願意反串|願意玩|想體驗|都可以|皆可/.test(genderText),
       partner: answer(r, rule.partner), experience: answer(r, rule.experience),
-      answers: Object.fromEntries(rule.traits.map(t => [t.key, answer(r, t.question)])) as Record<string, string> };
+      answers: Object.fromEntries(rule.traits.map(t => [t.key, answer(r, t.question)])) as Record<string, string>,
+      pairAnswers: Object.fromEntries((rule.pairs?.questions ?? []).map(q => [q.key, answer(r, q.question)])) as Record<string, string> };
   });
   const fit = (p: typeof players[number], role: MatchRole) => {
     const checks = rule.traits.map(t => {
       const picked = t.multi ? p.answers[t.key].split(/\s*,\s*/).filter(Boolean) : [p.answers[t.key]];
       const want = role.prefs[t.key] ?? [];
       const ok = !!p.answers[t.key] && picked.some(x => want.includes(x));
-      return { key: t.key, answer: p.answers[t.key], want, weight: t.weight ?? 1, neutral: !want.length, ok, points: ok ? t.weight ?? 1 : 0 };
+      const weight = (t.weight ?? 1) * (role.weight ?? 1);
+      return { key: t.key, answer: p.answers[t.key], want, weight, neutral: !want.length, ok, points: ok ? weight : 0 };
     });
     const crossed = !!p.gender && p.gender !== role.gender;
     const genderNote = !crossed ? '' : p.cross ? '反串（玩家可接受）' : '性別不合（角色不夠分）';
-    const penalty = crossed ? (p.cross ? CROSS_PENALTY : FORCED_CROSS_PENALTY) : 0;
+    const penalty = crossed ? (p.cross ? rule.crossPenalty ?? CROSS_PENALTY : FORCED_CROSS_PENALTY) : 0;
     const score = checks.reduce((sum, c) => sum + c.points, 0) - penalty;
     return { checks, crossed, genderNote, penalty, score };
   };
-  // Best total over every way to give each player at most one role (bitmask DP; roles stay ≤ 12).
-  const R = rule.roles.length, full = 1 << R;
+  const R = rule.roles.length, n = players.length;
   const score = players.map(p => rule.roles.map(role => fit(p, role).score));
-  let best = new Float64Array(full).fill(-Infinity); best[0] = 0;
-  const choice: Int8Array[] = [];
-  for (let i = 0; i < players.length; i++) {
-    const next = new Float64Array(full).fill(-Infinity), pick = new Int8Array(full).fill(-2);
-    for (let mask = 0; mask < full; mask++) {
-      if (best[mask] === -Infinity) continue;
-      const skip = best[mask] - NO_ROLE_PENALTY;
-      if (skip > next[mask]) { next[mask] = skip; pick[mask] = -1; }
-      for (let j = 0; j < R; j++) {
-        if (mask & (1 << j)) continue;
-        const to = mask | (1 << j), value = best[mask] + score[i][j];
-        if (value > next[to]) { next[to] = value; pick[to] = j; }
+  // 默契組：partnerOf[角色] = 同組另一個角色；shared(i, k) = 兩位玩家在默契題選得一樣的題目。
+  const pairs = rule.pairs, partnerOf = new Array(R).fill(-1);
+  for (const [x, y] of pairs?.groups ?? []) {
+    const a = rule.roles.findIndex(r => r.name === x), b = rule.roles.findIndex(r => r.name === y);
+    if (a >= 0 && b >= 0) { partnerOf[a] = b; partnerOf[b] = a; }
+  }
+  const shared = (i: number, k: number) => (pairs?.questions ?? [])
+    .filter(q => players[i].pairAnswers[q.key] && players[i].pairAnswers[q.key] === players[k].pairAnswers[q.key])
+    .map(q => ({ key: q.key, answer: players[i].pairAnswers[q.key] }));
+  const pairBonus = (g: number[]) => {
+    if (!pairs) return 0;
+    let sum = 0;
+    for (const [x, y] of pairs.groups) {
+      const i = g.indexOf(rule.roles.findIndex(r => r.name === x)), k = g.indexOf(rule.roles.findIndex(r => r.name === y));
+      if (i >= 0 && k >= 0 && shared(i, k).length) sum += pairs.bonus;
+    }
+    return sum;
+  };
+  const total = (g: number[]) => g.reduce((sum, j, i) => sum + (j >= 0 ? score[i][j] : -NO_ROLE_PENALTY), 0) + pairBonus(g);
+  let given: number[];
+  if (!pairs || n > PAIR_EXACT_LIMIT) {
+    // Best total over every way to give each player at most one role (bitmask DP; roles stay ≤ 12).
+    const full = 1 << R;
+    let best = new Float64Array(full).fill(-Infinity); best[0] = 0;
+    const choice: Int8Array[] = [];
+    for (let i = 0; i < n; i++) {
+      const next = new Float64Array(full).fill(-Infinity), pick = new Int8Array(full).fill(-2);
+      for (let mask = 0; mask < full; mask++) {
+        if (best[mask] === -Infinity) continue;
+        const skip = best[mask] - NO_ROLE_PENALTY;
+        if (skip > next[mask]) { next[mask] = skip; pick[mask] = -1; }
+        for (let j = 0; j < R; j++) {
+          if (mask & (1 << j)) continue;
+          const to = mask | (1 << j), value = best[mask] + score[i][j];
+          if (value > next[to]) { next[to] = value; pick[to] = j; }
+        }
+      }
+      best = next; choice.push(pick);
+    }
+    let mask = 0;
+    for (let m = 1; m < full; m++) if (best[m] > best[mask]) mask = m;
+    given = new Array(n).fill(-1);
+    for (let i = n - 1; i >= 0; i--) {
+      const j = choice[i][mask];
+      given[i] = j;
+      if (j >= 0) mask &= ~(1 << j);
+    }
+    // Many answers (a duplicate or two) with 默契組: improve by swapping two players' roles while the total rises.
+    for (let round = 0, better = !!pairs; better && round < 50; round++) {
+      better = false;
+      for (let i = 0; i < n; i++) for (let k = i + 1; k < n; k++) {
+        const g = given.slice(); [g[i], g[k]] = [g[k], g[i]];
+        if (total(g) > total(given) + 1e-9) { given = g; better = true; }
       }
     }
-    best = next; choice.push(pick);
-  }
-  let mask = 0;
-  for (let m = 1; m < full; m++) if (best[m] > best[mask]) mask = m;
-  const given: number[] = new Array(players.length).fill(-1);
-  for (let i = players.length - 1; i >= 0; i--) {
-    const j = choice[i][mask];
-    given[i] = j;
-    if (j >= 0) mask &= ~(1 << j);
+  } else {
+    // 默契組 depends on two players at once, so search every assignment (≤ 9 players), skipping branches that cannot win.
+    const top = score.map(row => Math.max(-NO_ROLE_PENALTY, ...row));
+    const rest = top.map((_, i) => top.slice(i).reduce((a, b) => a + b, 0)).concat(0);
+    const pairMax = pairs.groups.length * pairs.bonus;
+    const order = score.map(row => row.map((_, j) => j).sort((a, b) => row[b] - row[a]));
+    let bestTotal = -Infinity;
+    given = new Array(n).fill(-1);
+    const cur: number[] = new Array(n).fill(-1);
+    const walk = (i: number, used: number, sum: number) => {
+      if (sum + rest[i] + pairMax <= bestTotal + 1e-9) return;
+      if (i === n) { const t = sum + pairBonus(cur); if (t > bestTotal + 1e-9) { bestTotal = t; given = cur.slice(); } return; }
+      for (const j of order[i]) {
+        if (used & (1 << j)) continue;
+        cur[i] = j; walk(i + 1, used | (1 << j), sum + score[i][j]);
+      }
+      cur[i] = -1; walk(i + 1, used, sum - NO_ROLE_PENALTY);
+    };
+    walk(0, 0, 0);
   }
   const used = new Set(given.filter(j => j >= 0));
   // 為什麼這樣分：每人在被分到的角色上得幾分（每題分數、反串扣分），以及他放在每個角色上各幾分（不含硬反串）。
-  const maxScore = rule.traits.reduce((sum, t) => sum + (t.weight ?? 1), 0);
+  const traitMax = rule.traits.reduce((sum, t) => sum + (t.weight ?? 1), 0);
+  // 這個角色的滿分：只算角色有適合選項的題目（沒有的題目不計分），加上默契組的一半。
+  const roleMax = (j: number) => rule.traits.reduce((sum, t) => sum + ((rule.roles[j].prefs[t.key] ?? []).length ? t.weight ?? 1 : 0), 0)
+    * (rule.roles[j].weight ?? 1) + (partnerOf[j] >= 0 ? pairs!.bonus / 2 : 0);
+  const maxScore = traitMax;
   return {
     maxScore,
-    roles: rule.roles.map(r => ({ name: r.name, gender: r.gender, note: r.note ?? '', prefs: r.prefs })),
+    roles: rule.roles.map(r => ({ name: r.name, gender: r.gender, note: r.note ?? '', prefs: r.prefs, weight: r.weight ?? 1 })),
+    pairs: pairs ? { bonus: pairs.bonus, questions: pairs.questions.map(q => q.key), groups: pairs.groups } : null,
     traits: rule.traits.map(t => t.key),
     weights: Object.fromEntries(rule.traits.map(t => [t.key, t.weight ?? 1])),
-    crossPenalty: CROSS_PENALTY,
+    crossPenalty: rule.crossPenalty ?? CROSS_PENALTY,
     assignments: players.map((p, i) => {
       const role = given[i] >= 0 ? rule.roles[given[i]] : null;
       const f = role ? fit(p, role) : null;
+      const mate = role && partnerOf[given[i]] >= 0 ? given.indexOf(partnerOf[given[i]]) : -1;
+      const same = mate >= 0 ? shared(i, mate) : [];
+      const pair = role && partnerOf[given[i]] >= 0 ? { role: rule.roles[partnerOf[given[i]]].name,
+        with: mate >= 0 ? players[mate].name : null, matched: same, points: same.length ? pairs!.bonus / 2 : 0 } : null;
       const ranking = rule.roles.map(r => ({ role: r.name, ...fit(p, r) }))
         .filter(x => !x.crossed || p.cross || x.role === role?.name)
         .map(x => ({ role: x.role, score: x.score, crossed: x.crossed })).sort((a, b) => b.score - a.score);
       return { id: p.id, name: p.name, gender: p.genderText, partner: p.partner, experience: p.experience,
         role: role?.name ?? null, checks: f?.checks ?? [], genderNote: f?.genderNote ?? '',
-        score: f?.score ?? null, penalty: f?.penalty ?? 0, ranking,
+        score: f ? f.score + (pair?.points ?? 0) : null, max: role ? roleMax(given[i]) : null, penalty: f?.penalty ?? 0, pair, ranking,
         // 其他也完全適合的角色（同性別或可反串、每題都符合），店家想換人時參考。
         alternatives: rule.roles.filter(r => r !== role).filter(r => { const x = fit(p, r); return (!x.crossed || p.cross) && x.checks.every(c => c.ok || c.neutral); }).map(r => r.name) };
     }),

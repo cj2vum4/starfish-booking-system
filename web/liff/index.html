@@ -742,9 +742,14 @@
         <div><b>${esc(a.name || '（沒填名字）')}</b> <span class="tag">${esc(a.gender || '沒填性別')}</span>
           ${r.assignedRole ? `<span class="tag ok">目前：${esc(r.assignedRole)}</span>` : ''}</div>
         <select data-assign="${esc(a.id)}">${roleOptions(a.role)}</select>
-        ${a.role && a.score != null ? `<div><b>得分 ${pts(a.score)} / ${pts(match.maxScore)}</b>
+        ${a.role && a.score != null ? `<div><b>得分 ${pts(a.score)} / ${pts(a.max ?? match.maxScore)}</b>
           <span class="muted">${esc(a.checks.map(c => `${c.key} ${c.ok ? '+' + pts(c.points) : c.neutral ? '不計' : '0'}`)
+            .concat(a.pair ? [`默契 ${a.pair.points ? '+' + pts(a.pair.points) : '0'}`] : [])
             .concat(a.penalty ? [`${a.genderNote.startsWith('性別不合') ? '性別不合' : '反串'} −${pts(a.penalty)}`] : []).join('・'))}</span></div>
+          ${a.pair ? `<div class="${a.pair.points ? 'muted' : 'error'}">默契組：${a.pair.with != null
+            ? `和 ${esc(a.pair.with || '（沒填名字）')}（${esc(a.pair.role)}）${a.pair.matched.length
+              ? '同選 ' + esc(a.pair.matched.map(m => `${m.key}「${m.answer}」`).join('、')) : '沒有一題選得一樣'}`
+            : `${esc(a.pair.role)}還沒有人`}</div>` : ''}
           <div class="muted">放在各角色的得分：${esc((a.ranking || []).map(x => `${x.role} ${pts(x.score)}${x.crossed ? '（反串）' : ''}`).join('・'))}</div>` : ''}
         ${a.role ? `<div class="chips wrap">${a.checks.map(c => c.neutral && !c.ok ? `<span class="fit">・ ${esc(c.key)}：${esc(c.answer || '沒填')}</span>`
             : `<span class="fit${c.ok ? '' : ' no'}">${c.ok ? '✓' : '✗'} ${esc(c.key)}：${esc(c.answer || '沒填')}${c.ok ? '' : `（角色是${esc(c.want.join('／'))}）`}</span>`).join('')}</div>`
@@ -760,6 +765,8 @@
       <div class="card stack"><b>建議分配：${fits}/${match.assignments.length} 人每題都符合</b>
         <div class="muted">依每位玩家的性別與問卷答案，算出整場最合適的分配（同性別優先，可接受反串的才會反串）。
           計分：${esc(Object.entries(match.weights || {}).map(([k, w]) => `${k} ${pts(w)} 分`).join('・'))}；反串 −${pts(match.crossPenalty ?? 0.5)}。
+          ${match.roles.some(r => (r.weight || 1) > 1) ? `優先角色（${esc(match.roles.filter(r => (r.weight || 1) > 1).map(r => `${r.name} ×${r.weight}`).join('、'))}）每題分數加倍，先決定誰拿。` : ''}
+          ${match.pairs ? `默契組（${esc(match.pairs.groups.map(g => g.join('＋')).join('、'))}）：兩人在${esc(match.pairs.questions.join('／'))}任一題選得一樣 +${pts(match.pairs.bonus)}（兩人各記一半）。` : ''}
           分配是讓「全場總分最高」，所以有人沒拿到自己最高分的角色，是因為那個角色給別人整場分數更高。
           可以直接改下拉選單，再按最下面的「套用」，會寫進每份的「分配的角色」。</div>
         ${match.unusedRoles.length ? `<div class="muted">還沒人玩的角色：${esc(match.unusedRoles.join('、'))}${sel.date ? '（這場還沒收齊）' : ''}</div>` : ''}</div>
