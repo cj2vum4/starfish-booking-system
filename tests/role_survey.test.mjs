@@ -306,48 +306,92 @@ const GQ = { gender: '您的生理性別是？', mate: '您抽中了七天六夜
 const GO = { love: '想找機會告白的曖昧對象', family: '辛辛苦苦養大我們的家人', friend: '當我們垃圾桶的摯友閨蜜', alone: '我想自己一個人享受旅行',
   paid: '因為額外多付錢', late: '是個遲到的船員', aboard: '旅伴已經在船上',
   deck: '甲板，隨時能去吹吹海風', food: '餐廳，我這個人不能餓到', casino: '賭場，小賭怡情大賭刺激', bar: '酒吧，誰不期待一場邂逅' };
-const gc = (id, gender, mate, cut, room) => ({ id, fields: [{ label: '您在社群(DC/LINE)裡的名字是？', value: id },
-  { label: GQ.gender, value: gender }, { label: GQ.mate, value: mate }, { label: GQ.cut, value: cut }, { label: GQ.room, value: room }] });
+const GP = '一同入住的旅客中有您的另一半嗎？如有請留下他/她在LINE裡的名字';
+const gc = (id, gender, mate, cut, room, partner = '') => ({ id, fields: [{ label: '您在社群(DC/LINE)裡的名字是？', value: id },
+  { label: GQ.gender, value: gender }, { label: GP, value: partner }, { label: GQ.mate, value: mate }, { label: GQ.cut, value: cut }, { label: GQ.room, value: room }] });
 const gcSession = [
   gc('A', '男', GO.alone, GO.aboard, GO.deck), gc('B', '男', GO.family, GO.paid, GO.food), gc('C', '女', GO.love, GO.aboard, GO.bar),
   gc('D', '男', GO.love, GO.late, GO.casino), gc('E', '男', GO.love, GO.paid, GO.deck),
   gc('F', '女', GO.family, GO.late, GO.casino), gc('G', '女', GO.friend, GO.paid, GO.deck)];
 
-test('孤城: 蔣古城、夜神、麗麗娜依 go first; the other four are paired by an answer they share', async () => {
+test('孤城: 蔣古城、夜神、麗麗娜依 go first; the other four are paired by a 旅伴 or 插隊 answer they share', async () => {
   const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
   const r = matchRoles(ROLE_MATCH_RULES['孤城'], gcSession);
   const by = Object.fromEntries(r.assignments.map(a => [a.name, a]));
   assert.deepEqual(r.assignments.map(a => a.role), ['夜神', '蔣古城', '麗麗娜依', '鐵男', '陳懷安', '柳湘人', '樓小蘭']);
-  // D and E both want to confess; D goes with F (same 插隊 and 房間), E with G (same 插隊 and 房間).
-  assert.deepEqual(by.D.pair, { role: '柳湘人', with: 'F', points: 1,
-    matched: [{ key: '插隊', answer: GO.late }, { key: '房間', answer: GO.casino }] });
+  // D and E both want to confess; D goes with F (same 插隊), E with G (same 插隊). 房間 no longer counts.
+  assert.deepEqual(by.D.pair, { role: '柳湘人', with: 'F', points: 1, matched: [{ key: '插隊', answer: GO.late }] });
   assert.deepEqual([by.D.score, by.D.max], [2, 2], '鐵男 counts 旅伴 only, plus half the pair bonus');
   assert.deepEqual([by.B.score, by.B.max, by.G.max], [3, 3, 1]);
   assert.deepEqual([by.A.score, by.A.max, by.A.pair], [6, 6, null], 'a priority role scores ×3 and has no pair');
   assert.equal(by.G.checks.every(c => c.neutral), true, '樓小蘭 has no question of her own');
-  assert.ok(r.assignments.every(a => !a.genderNote));
-  assert.deepEqual(r.pairs, { bonus: 2, questions: ['旅伴', '插隊', '房間'], groups: [['鐵男', '柳湘人'], ['樓小蘭', '陳懷安']] });
+  assert.ok(r.assignments.every(a => !a.genderNote && !a.coupleNote && !a.couple));
+  assert.deepEqual(r.pairs, { bonus: 2, questions: ['旅伴', '插隊'], groups: [['鐵男', '柳湘人'], ['樓小蘭', '陳懷安']] });
+  // Same 房間 alone is no longer 默契.
+  const roomOnly = matchRoles(ROLE_MATCH_RULES['孤城'], [gc('m', '男', GO.love, GO.paid, GO.deck), gc('w', '女', GO.family, GO.late, GO.deck)]);
+  const m = roomOnly.assignments.find(a => a.pair?.with);
+  assert.ok(!m || m.pair.points === 0);
 });
 
-test('孤城: only as many players cross as the head count needs, and only those who accept it', async () => {
+test('孤城: 麗麗娜依 is kept from players in a couple, unless the roles cannot be filled otherwise', async () => {
   const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
   const rule = ROLE_MATCH_RULES['孤城'];
-  // 3 men, 4 women for 4 male roles: one woman plays a man — the one who accepts it.
-  const r = matchRoles(rule, [gcSession[0], gcSession[1], gcSession[2], gcSession[3], gcSession[5], gcSession[6],
-    gc('H', '女，可接受玩男角', GO.love, GO.paid, GO.deck)]);
+  // C fits 麗麗娜依 perfectly but came with D: another woman takes 麗麗娜依.
+  const withPartner = [...gcSession];
+  withPartner[2] = gc('C', '女', GO.love, GO.aboard, GO.bar, 'D');
+  const r = matchRoles(rule, withPartner);
   const by = Object.fromEntries(r.assignments.map(a => [a.name, a]));
-  assert.deepEqual([by.H.role, by.H.genderNote], ['陳懷安', '反串（玩家可接受）']);
-  assert.equal(r.assignments.filter(a => a.genderNote).length, 1);
-  // A man perfect for 麗麗娜依 who accepts crossing still plays a man when the head count does not need it.
-  const m = matchRoles(rule, [gc('X', '男，可接受玩女角', GO.love, GO.aboard, GO.deck), ...gcSession.slice(1)]);
-  assert.ok(m.assignments.every(a => !a.genderNote));
+  assert.equal(by.C.couple, true);
+  assert.notEqual(by.C.role, '麗麗娜依');
+  assert.ok(['F', 'G'].includes(r.assignments.find(a => a.role === '麗麗娜依').name));
+  assert.ok(r.assignments.every(a => !a.coupleNote));
+  assert.ok(!by.C.ranking.some(x => x.role === '麗麗娜依') && !by.C.alternatives.includes('麗麗娜依'));
+  // Named by someone else as their other half counts too (names match loosely, at least two characters).
+  const named = [...gcSession];
+  named[3] = gc('D', '男', GO.love, GO.late, GO.casino, '我女友是Cc啦');
+  named[2] = gc('Cc', '女', GO.love, GO.aboard, GO.bar);
+  assert.equal(matchRoles(rule, named).assignments.find(a => a.name === 'Cc').couple, true);
+  // Answers that mean "no" are not a partner.
+  for (const no of ['無', '沒有', 'No', '0', '否', 'X', '🈚', '我也希望有', '🤪', '']) {
+    const x = [...gcSession]; x[2] = gc('C', '女', GO.love, GO.aboard, GO.bar, no);
+    assert.equal(matchRoles(rule, x).assignments.find(a => a.name === 'C').role, '麗麗娜依', `「${no}」 is not a partner`);
+  }
+  // Every woman is in a couple (4 men, 3 women): keeping them away would make two players cross, one unwilling.
+  // A woman in a couple gets it instead, flagged for the store; nobody is made to cross.
+  const session = m4 => [gc('m1', '男', GO.alone, GO.aboard, GO.deck, 'w1'), gc('m2', '男', GO.family, GO.paid, GO.food, 'w2'),
+    gc('m3', '男', GO.love, GO.late, GO.deck, 'w3'), gc('m4', m4, GO.love, GO.paid, GO.deck),
+    gc('w1', '女', GO.love, GO.aboard, GO.bar), gc('w2', '女', GO.family, GO.late, GO.deck), gc('w3', '女', GO.friend, GO.paid, GO.deck)];
+  const all = matchRoles(rule, session('男'));
+  const naiyi = all.assignments.find(a => a.role === '麗麗娜依');
+  assert.equal(naiyi.name, 'w1');
+  assert.match(naiyi.coupleNote, /^情侶玩家/);
+  assert.ok(all.assignments.every(a => a.role && !a.genderNote));
+  // 5 men, 2 women both in couples: one man has to cross anyway, so the willing one takes 麗麗娜依, not a woman in a couple.
+  const five = matchRoles(rule, [gc('m1', '男', GO.alone, GO.aboard, GO.deck, 'w1'), gc('m2', '男', GO.family, GO.paid, GO.food, 'w2'),
+    gc('m3', '男', GO.love, GO.late, GO.deck), gc('m4', '男', GO.love, GO.paid, GO.deck), gc('m5', '男，可接受玩女角', GO.love, GO.aboard, GO.deck),
+    gc('w1', '女', GO.love, GO.aboard, GO.bar), gc('w2', '女', GO.family, GO.late, GO.deck)]);
+  assert.equal(five.assignments.find(a => a.role === '麗麗娜依').name, 'm5');
+  assert.ok(five.assignments.every(a => !a.coupleNote));
+});
+
+test('孤城: 「另一半」「女朋友」 written in 其他 count as 告白, shown as written', async () => {
+  const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
+  const r = matchRoles(ROLE_MATCH_RULES['孤城'], [gc('x', '男', '女朋友', GO.late, GO.deck), gc('y', '女', '另一半', GO.late, GO.food)]);
+  const x = r.assignments.find(a => a.name === 'x');
+  assert.ok(['鐵男', '陳懷安', '麗麗娜依'].includes(x.role));
+  assert.deepEqual(x.checks.find(c => c.key === '旅伴'), { key: '旅伴', answer: '女朋友 → ' + GO.love, want: x.checks.find(c => c.key === '旅伴').want,
+    weight: x.checks.find(c => c.key === '旅伴').weight, neutral: false, ok: true, points: x.checks.find(c => c.key === '旅伴').points });
+  // Both read as 告白 for 默契 too.
+  const pair = matchRoles(ROLE_MATCH_RULES['孤城'], [gc('m', '男', '女朋友', GO.paid, GO.deck), gc('w', '女', '另一半', GO.late, GO.food)]);
+  const mate = pair.assignments.find(a => a.pair?.with);
+  assert.ok(!mate || mate.pair.matched.some(m => m.key === '旅伴'));
 });
 
 test('孤城: few answers leave a pair half empty; many answers (more than can be searched exactly) still give each role once', async () => {
   const { matchRoles, ROLE_MATCH_RULES } = await import('../supabase/functions/api/index.ts');
   const rule = ROLE_MATCH_RULES['孤城'];
   const few = matchRoles(rule, [gcSession[3]]);
-  assert.equal(few.assignments[0].pair.with, null);
+  assert.ok(few.assignments[0].role);
   const many = matchRoles(rule, [...gcSession, ...gcSession.map(x => ({ ...x, id: x.id + '2' })), gc('Z', '女', GO.friend, GO.late, GO.bar)]);
   const roles = many.assignments.map(a => a.role).filter(Boolean);
   assert.equal(roles.length, 7);

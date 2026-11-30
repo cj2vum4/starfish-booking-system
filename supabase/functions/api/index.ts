@@ -569,7 +569,8 @@ async function withSurveyPlan(settings: Settings, p: Record<string, any>) {
     const responses = camel(await rpc(settings, 'system_role_survey_session', { p_script: p.script, p_play_date: p.play_date })) as SurveyAnswer[];
     if (!responses.length) return p;
     const match = matchRoles(rule, responses);
-    return { ...p, assignments: match.assignments.map(a => ({ name: a.name, role: a.role, note: a.genderNote.startsWith('性別不合') ? '性別不合' : a.genderNote ? '反串' : '' })) };
+    return { ...p, assignments: match.assignments.map(a => ({ name: a.name, role: a.role, note: [a.genderNote.startsWith('性別不合') ? '性別不合' : a.genderNote ? '反串' : '', a.coupleNote ? '情侶，請確認' : '']
+      .filter(Boolean).join('、') })) };
   } catch { return p; }
 }
 
@@ -852,14 +853,18 @@ const UUID_ANY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 // 規則以 reviewKey（問卷的 window.SURVEY.script）為鍵，取自 DM 本的角色分配表：角色性別，以及每一題玩家答哪些選項算適合。
 // question 要和問卷題目文字（或 label）一字不差；新的劇本要能配對，就在這裡加一份。
 // weight：優先角色（先決定誰拿）每題分數乘這個倍數。
-type MatchRole = { name: string; gender: '男' | '女'; prefs: Record<string, string[]>; note?: string; weight?: number };
+// noCouple：盡量不給情侶玩家（問卷填了另一半，或被同場的人填成另一半）；角色真的分不下去才給，並提醒店家。
+type MatchRole = { name: string; gender: '男' | '女'; prefs: Record<string, string[]>; note?: string; weight?: number; noCouple?: boolean };
 // multi：複選題（存檔用「, 」串接），勾的任一項在角色的適合清單裡就算符合。weight：這題符合得幾分（預設 1）。
 // 角色在某題沒有適合的選項時，那題對這個角色不算分、也不算 ✗（neutral）。
 type MatchTrait = { key: string; question: string; multi?: boolean; weight?: number };
 // pairs：默契組。同一組的兩個角色，分到的兩人在 questions 任一題選得一樣就加 bonus（兩人各記一半）。
 type MatchPairs = { bonus: number; questions: { key: string; question: string }[]; groups: [string, string][] };
 // crossPenalty：可接受反串的玩家去反串扣幾分（預設 0.5，只在同分時偏好同性別）；有優先角色倍數的劇本要調高，免得為了加分大量反串。
-type MatchRule = { gender: string; partner?: string; experience?: string; traits: MatchTrait[]; roles: MatchRole[]; pairs?: MatchPairs; crossPenalty?: number };
+// aliases：玩家在「其他」自己填的答案，意思等於某個選項時算成那個選項（例：「另一半」算「告白」）。
+type MatchAlias = { question: string; match: RegExp; to: string };
+type MatchRule = { gender: string; partner?: string; experience?: string; traits: MatchTrait[]; roles: MatchRole[]; pairs?: MatchPairs;
+  crossPenalty?: number; aliases?: MatchAlias[] };
 export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
   // DM 本：歸屬（家鄉／遠方）→ 夢境、羈絆（戀人／親人；問卷寫「家人」）→ 來信、太陽／星空 → 天空。
   群星: {
@@ -939,16 +944,19 @@ export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
       questions: [
         { key: '旅伴', question: '您抽中了七天六夜豪華遊輪之旅，並且可以帶一位旅伴出席，您會想找誰一起呢？' },
         { key: '插隊', question: '您抵達了港口準備登船，此時在排隊人龍的最後方，有個人悠悠哉哉越過隊伍直接上船，您認為他/她可以插隊的原因是？' },
-        { key: '房間', question: '順利上了船準備前往房間，您希望自己的房間可以離什麼設施最近？' },
       ],
       groups: [['鐵男', '柳湘人'], ['樓小蘭', '陳懷安']],
     },
+    // 舊回覆有人在旅伴題自己填「另一半」「女朋友」等（126 份裡 8 份），店家說算告白。
+    aliases: [{ question: '您抽中了七天六夜豪華遊輪之旅，並且可以帶一位旅伴出席，您會想找誰一起呢？',
+      match: /另一半|女朋友|男朋友|伴侶|穩交|老公|老婆|情人|男友|女友/, to: '想找機會告白的曖昧對象' }],
     roles: [
       { name: '蔣古城', gender: '男', weight: 3, note: '地主書生（優先）', prefs: {
         旅伴: ['辛辛苦苦養大我們的家人', '我想自己一個人享受旅行'] } },
       { name: '夜神', gender: '男', weight: 3, note: '孤城土匪（優先）', prefs: {
         旅伴: ['我想自己一個人享受旅行'], 插隊: ['旅伴已經在船上'] } },
-      { name: '麗麗娜依', gender: '女', weight: 3, note: '被綁票姑娘（優先）', prefs: {
+      // 店家：不給情侶玩家（的女生），怕身分綁定倒置、陣營失衡。
+      { name: '麗麗娜依', gender: '女', noCouple: true, weight: 3, note: '被綁票姑娘（優先；不給情侶玩家）', prefs: {
         旅伴: ['想找機會告白的曖昧對象'], 插隊: ['旅伴已經在船上'] } },
       { name: '鐵男', gender: '男', note: '保安團隊長（和柳湘人一組）', prefs: { 旅伴: ['想找機會告白的曖昧對象'] } },
       { name: '柳湘人', gender: '女', note: '大明報記者（和鐵男一組）', prefs: { 旅伴: ['辛辛苦苦養大我們的家人'] } },
@@ -960,10 +968,21 @@ export const ROLE_MATCH_RULES: Record<string, MatchRule> = {
 
 const SURVEY_NAME_LABEL = /稱呼|名字|名稱|暱稱|姓名/;
 // 「男，可接受玩女角」：可以反串，但同性別的角色優先；沒寫可接受就盡量不反串（角色真的不夠才會）。
-const CROSS_PENALTY = 0.5, FORCED_CROSS_PENALTY = 10, NO_ROLE_PENALTY = 100, PAIR_EXACT_LIMIT = 9;
+// COUPLE_PENALTY 15：大於任何答題加分，所以有別人可拿時情侶一定讓開；但避開要多排兩人反串（其中有人沒勾可接受，
+// 6+10）時寧可給情侶並提醒店家。一般場次男女各有搭配的角色，避開情侶多半不必多排反串。
+const CROSS_PENALTY = 0.5, FORCED_CROSS_PENALTY = 10, COUPLE_PENALTY = 15, NO_ROLE_PENALTY = 100, PAIR_EXACT_LIMIT = 9;
+// 另一半欄沒有填名字的寫法：無、沒有、No、0、否、X、🈚、「我也希望有」、只有表情符號。
+const NO_PARTNER = /^(無|沒有?|没有?|否|不是?|no(ne|pe)?|n\/?a|x|0+|[-—－_.。]+|單身|🈚️?)[。.!！~～]*$/i;
+const hasPartner = (text: string) => !!text && !NO_PARTNER.test(text) && !/希望|單身|沒有|目前沒/.test(text) && /\p{L}/u.test(text);
 type SurveyAnswer = { id: string; fields: { label: string; value: string }[] };
 export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
   const answer = (r: SurveyAnswer, label?: string) => label ? (r.fields.find(f => f.label === label)?.value ?? '').trim() : '';
+  // 算分用的答案：「其他」自己填、意思等於某選項的，換成那個選項（顯示時寫「原答案 → 選項」）。
+  const scored = (r: SurveyAnswer, question: string) => {
+    const raw = answer(r, question);
+    const alias = (rule.aliases ?? []).find(a => a.question === question && a.to !== raw && a.match.test(raw));
+    return { value: alias ? alias.to : raw, shown: alias ? `${raw} → ${alias.to}` : raw };
+  };
   const players = responses.map(r => {
     const genderText = answer(r, rule.gender);
     // 「男」「男生」「我是男生，如果必要我願意反串」都算男。
@@ -971,22 +990,31 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
     const nameField = r.fields.find(f => SURVEY_NAME_LABEL.test(f.label) && f.label !== rule.partner);
     return { id: r.id, name: (nameField?.value ?? '').trim(), gender, genderText, cross: /可接受|可反串|願意反串|願意玩|想體驗|都可以|皆可/.test(genderText),
       partner: answer(r, rule.partner), experience: answer(r, rule.experience),
-      answers: Object.fromEntries(rule.traits.map(t => [t.key, answer(r, t.question)])) as Record<string, string>,
-      pairAnswers: Object.fromEntries((rule.pairs?.questions ?? []).map(q => [q.key, answer(r, q.question)])) as Record<string, string> };
+      answers: Object.fromEntries(rule.traits.map(t => [t.key, scored(r, t.question).value])) as Record<string, string>,
+      shown: Object.fromEntries(rule.traits.map(t => [t.key, scored(r, t.question).shown])) as Record<string, string>,
+      pairAnswers: Object.fromEntries((rule.pairs?.questions ?? []).map(q => [q.key, scored(r, q.question).value])) as Record<string, string> };
   });
+  // 情侶：自己填了另一半，或同場有人把他填成另一半（名字互相包含，至少兩個字）。
+  const sameName = (a: string, b: string) => { const x = a.toLowerCase(), y = b.toLowerCase();
+    return Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x)); };
+  const couples = new Set(players.filter(p => hasPartner(p.partner)
+    || players.some(q => q !== p && p.name && hasPartner(q.partner) && sameName(q.partner, p.name))).map(p => p.id));
   const fit = (p: typeof players[number], role: MatchRole) => {
     const checks = rule.traits.map(t => {
       const picked = t.multi ? p.answers[t.key].split(/\s*,\s*/).filter(Boolean) : [p.answers[t.key]];
       const want = role.prefs[t.key] ?? [];
       const ok = !!p.answers[t.key] && picked.some(x => want.includes(x));
       const weight = (t.weight ?? 1) * (role.weight ?? 1);
-      return { key: t.key, answer: p.answers[t.key], want, weight, neutral: !want.length, ok, points: ok ? weight : 0 };
+      return { key: t.key, answer: p.shown[t.key], want, weight, neutral: !want.length, ok, points: ok ? weight : 0 };
     });
     const crossed = !!p.gender && p.gender !== role.gender;
     const genderNote = !crossed ? '' : p.cross ? '反串（玩家可接受）' : '性別不合（角色不夠分）';
-    const penalty = crossed ? (p.cross ? rule.crossPenalty ?? CROSS_PENALTY : FORCED_CROSS_PENALTY) : 0;
-    const score = checks.reduce((sum, c) => sum + c.points, 0) - penalty;
-    return { checks, crossed, genderNote, penalty, score };
+    const penalty = !crossed ? 0 : p.cross ? rule.crossPenalty ?? CROSS_PENALTY : FORCED_CROSS_PENALTY;
+    const coupled = !!role.noCouple && couples.has(p.id);
+    const couplePenalty = coupled ? COUPLE_PENALTY : 0;
+    const coupleNote = coupled ? `情侶玩家：${role.name}原則上不給情侶，這場避開要多排兩人反串，請店家決定` : '';
+    const score = checks.reduce((sum, c) => sum + c.points, 0) - penalty - couplePenalty;
+    return { checks, crossed, coupled, genderNote, coupleNote, penalty, couplePenalty, score };
   };
   const R = rule.roles.length, n = players.length;
   const score = players.map(p => rule.roles.map(role => fit(p, role).score));
@@ -1074,7 +1102,7 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
   const maxScore = traitMax;
   return {
     maxScore,
-    roles: rule.roles.map(r => ({ name: r.name, gender: r.gender, note: r.note ?? '', prefs: r.prefs, weight: r.weight ?? 1 })),
+    roles: rule.roles.map(r => ({ name: r.name, gender: r.gender, note: r.note ?? '', prefs: r.prefs, weight: r.weight ?? 1, noCouple: !!r.noCouple })),
     pairs: pairs ? { bonus: pairs.bonus, questions: pairs.questions.map(q => q.key), groups: pairs.groups } : null,
     traits: rule.traits.map(t => t.key),
     weights: Object.fromEntries(rule.traits.map(t => [t.key, t.weight ?? 1])),
@@ -1087,13 +1115,14 @@ export function matchRoles(rule: MatchRule, responses: SurveyAnswer[]) {
       const pair = role && partnerOf[given[i]] >= 0 ? { role: rule.roles[partnerOf[given[i]]].name,
         with: mate >= 0 ? players[mate].name : null, matched: same, points: same.length ? pairs!.bonus / 2 : 0 } : null;
       const ranking = rule.roles.map(r => ({ role: r.name, ...fit(p, r) }))
-        .filter(x => !x.crossed || p.cross || x.role === role?.name)
+        .filter(x => x.role === role?.name || ((!x.crossed || p.cross) && !x.coupled))
         .map(x => ({ role: x.role, score: x.score, crossed: x.crossed })).sort((a, b) => b.score - a.score);
       return { id: p.id, name: p.name, gender: p.genderText, partner: p.partner, experience: p.experience,
-        role: role?.name ?? null, checks: f?.checks ?? [], genderNote: f?.genderNote ?? '',
+        role: role?.name ?? null, checks: f?.checks ?? [], genderNote: f?.genderNote ?? '', coupleNote: f?.coupleNote ?? '',
+        couplePenalty: f?.couplePenalty ?? 0, couple: couples.has(p.id),
         score: f ? f.score + (pair?.points ?? 0) : null, max: role ? roleMax(given[i]) : null, penalty: f?.penalty ?? 0, pair, ranking,
         // 其他也完全適合的角色（同性別或可反串、每題都符合），店家想換人時參考。
-        alternatives: rule.roles.filter(r => r !== role).filter(r => { const x = fit(p, r); return (!x.crossed || p.cross) && x.checks.every(c => c.ok || c.neutral); }).map(r => r.name) };
+        alternatives: rule.roles.filter(r => r !== role).filter(r => { const x = fit(p, r); return (!x.crossed || p.cross) && !x.coupled && x.checks.every(c => c.ok || c.neutral); }).map(r => r.name) };
     }),
     unusedRoles: rule.roles.filter((_, j) => !used.has(j)).map(r => r.name),
   };

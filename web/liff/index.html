@@ -745,7 +745,8 @@
         ${a.role && a.score != null ? `<div><b>得分 ${pts(a.score)} / ${pts(a.max ?? match.maxScore)}</b>
           <span class="muted">${esc(a.checks.map(c => `${c.key} ${c.ok ? '+' + pts(c.points) : c.neutral ? '不計' : '0'}`)
             .concat(a.pair ? [`默契 ${a.pair.points ? '+' + pts(a.pair.points) : '0'}`] : [])
-            .concat(a.penalty ? [`${a.genderNote.startsWith('性別不合') ? '性別不合' : '反串'} −${pts(a.penalty)}`] : []).join('・'))}</span></div>
+            .concat(a.penalty ? [`${a.genderNote.startsWith('性別不合') ? '性別不合' : '反串'} −${pts(a.penalty)}`] : [])
+            .concat(a.couplePenalty ? [`情侶 −${pts(a.couplePenalty)}`] : []).join('・'))}</span></div>
           ${a.pair ? `<div class="${a.pair.points ? 'muted' : 'error'}">默契組：${a.pair.with != null
             ? `和 ${esc(a.pair.with || '（沒填名字）')}（${esc(a.pair.role)}）${a.pair.matched.length
               ? '同選 ' + esc(a.pair.matched.map(m => `${m.key}「${m.answer}」`).join('、')) : '沒有一題選得一樣'}`
@@ -755,12 +756,13 @@
             : `<span class="fit${c.ok ? '' : ' no'}">${c.ok ? '✓' : '✗'} ${esc(c.key)}：${esc(c.answer || '沒填')}${c.ok ? '' : `（角色是${esc(c.want.join('／'))}）`}</span>`).join('')}</div>`
           : '<div class="error">沒分到角色（回覆比角色多，可能有人填了兩次）</div>'}
         ${a.genderNote ? `<div class="${a.genderNote.startsWith('性別不合') ? 'error' : 'muted'}">⚠ ${esc(a.genderNote)}</div>` : ''}
+        ${a.coupleNote ? `<div class="error">⚠ ${esc(a.coupleNote)}</div>` : ''}
         ${a.alternatives.length ? `<div class="muted">也完全適合：${esc(a.alternatives.join('、'))}</div>` : ''}
         ${[a.partner && `另一半：${a.partner}`, a.experience && `玩過：${a.experience}`].filter(Boolean).length
           ? `<div class="muted">${esc([a.partner && `另一半：${a.partner}`, a.experience && `玩過：${a.experience}`].filter(Boolean).join('・'))}</div>` : ''}
       </div>`;
     };
-    const fits = match.assignments.filter(a => a.role && a.checks.every(c => c.ok || c.neutral) && !a.genderNote.startsWith('性別不合')).length;
+    const fits = match.assignments.filter(a => a.role && a.checks.every(c => c.ok || c.neutral) && !a.genderNote.startsWith('性別不合') && !a.coupleNote).length;
     render(`<h2>${esc(title)}</h2>
       <div class="card stack"><b>建議分配：${fits}/${match.assignments.length} 人每題都符合</b>
         <div class="muted">依每位玩家的性別與問卷答案，算出整場最合適的分配（同性別優先，可接受反串的才會反串）。
@@ -772,7 +774,7 @@
         ${match.unusedRoles.length ? `<div class="muted">還沒人玩的角色：${esc(match.unusedRoles.join('、'))}${sel.date ? '（這場還沒收齊）' : ''}</div>` : ''}</div>
       ${match.assignments.map(row).join('')}
       <details class="card"><summary class="link">角色分配表</summary>
-        ${match.roles.map(r => `<div style="margin-top:8px"><b>${esc(r.name)}</b>（${esc(r.gender)}）${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}
+        ${match.roles.map(r => `<div style="margin-top:8px"><b>${esc(r.name)}</b>（${esc(r.gender)}${r.noCouple ? '，不給情侶' : ''}）${r.note ? `<span class="muted">${esc(r.note)}</span>` : ''}
           <div class="muted">${match.traits.filter(k => (r.prefs[k] || []).length).map(k => `${esc(k)}：${esc(r.prefs[k].join('／'))}`).join('・')}</div></div>`).join('')}
       </details>
       <div id="mErr" class="error" hidden></div>
