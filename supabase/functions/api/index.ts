@@ -1275,7 +1275,7 @@ export function richMenuDefinition(kind: 'new' | 'member', liffId = DEFAULT_LIFF
   const liff = (view?: string) => `https://liff.line.me/${liffId}${view ? '?view=' + view : ''}`;
   const links = kind === 'new'
     ? [sitePage('主持人資訊.html'), SITE, liff(), liff('open'), liff('guide'), liff('veteran')]
-    : [liff(), liff('open'), liff('survey'), liff('card'), SITE, sitePage('榮譽牆.html')];  // 玩後問卷: LIFF fills the name, then the website form
+    : [liff(), liff('open'), liff('survey'), liff('card'), SITE, liff('wall')];  // 玩後問卷、榮譽牆: LIFF fills the name, then the website page
   const widths = [833, 834, 833];
   return {
     size: { width: 2500, height: 1686 }, selected: true,
