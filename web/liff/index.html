@@ -997,16 +997,22 @@
   }
 
   // ---- Group page -------------------------------------------------------------------
-  // 場地：開團時主揪選，店家確認成團時沿用。分享訊息裡的地址與導航連結。
+  // 場地：開團時主揪選，店家確認成團時沿用。fee 是每人場地費；分享訊息裡的地址與導航連結。
   const VENUE_INFO = {
-    '南港': { label: '南港', address: '南港車站附近', maps: [['', 'https://maps.app.goo.gl/T25k6E3NWEWTWQbd9?g_st=ac']] },
-    '北車': { label: '台北車站', address: '台北車站附近', maps: [['', 'https://maps.app.goo.gl/jJ18RYbXC3ySM32B7']] },
-    '新竹交大': { label: '新竹交大', address: '新竹交大工五 117', maps: [
+    '南港': { label: '南港', fee: 0, address: '南港車站附近', maps: [['', 'https://maps.app.goo.gl/T25k6E3NWEWTWQbd9?g_st=ac']] },
+    '北車': { label: '台北車站', fee: 50, address: '台北車站附近', maps: [['', 'https://maps.app.goo.gl/jJ18RYbXC3ySM32B7']] },
+    '新竹交大': { label: '新竹交大', fee: 50, address: '新竹交大工五 117', maps: [
       ['活動地點導航', 'https://maps.app.goo.gl/qJYEYwD2nj6c8Sb98?g_st=ac'],
       ['機車停車導航', 'https://maps.app.goo.gl/Sr9ixti8pptGL5xZ6?g_st=ac'],
       ['汽車停車導航', 'https://goo.gl/maps/dmc6UTfGwkmwS1Na7?g_st=ac']] },
   };
   const venueLabel = v => VENUE_INFO[v]?.label || v;
+  // 每人定價＝劇本時長（4 小時以內 400、5 小時以內 450、超過 5 小時 500）＋場地費，與網站劇本頁相同（店家 2026-12-25 定價）。
+  // 改價時網站 starfishlarp 要一起改（該 repo 的 CLAUDE.md）。自選地點沒有固定場地費：fee 是 null，由店家決定。
+  function quote(minutes, venue) {
+    const base = minutes <= 240 ? 400 : minutes <= 300 ? 450 : 500, fee = VENUE_INFO[venue]?.fee ?? null;
+    return { base, fee, total: base + (fee ?? 0) };
+  }
   function venuePicker(current) {
     const known = Object.keys(VENUE_INFO), other = !!current && !known.includes(current);
     return `<div class="chips">${known.map(v =>
@@ -1025,14 +1031,21 @@
     });
     return () => chosen || other.value.trim();
   }
-  function inviteText(g, url) {
+  // 成團後用店家確認的價格，成團前用定價；還沒選劇本時只能給起價。
+  function priceText(g, venue, minutes) {
+    if (g.event?.priceCents != null) return `${Math.round(g.event.priceCents / 100)}$`;
+    const { fee, total } = quote(minutes, venue);
+    const notes = [g.gameTitle ? '' : '依劇本時長', fee === null ? '場地費請洽店家' : fee ? `含場地費 ${fee}$` : ''].filter(Boolean);
+    return `${total}$${g.gameTitle ? '' : ' 起'}${notes.length ? `（${notes.join('，')}）` : ''}`;
+  }
+  // minutes：劇本目前的時長；沒給就用這團保留的時段長度（請店家推薦是 4 小時）。
+  function inviteText(g, url, minutes = (Date.parse(g.endsAt) - Date.parse(g.startsAt)) / 60000) {
     const venue = g.event?.venue || g.venue || '南港', info = VENUE_INFO[venue];
     const parts = new Intl.DateTimeFormat('en-CA', { ...tz, month: '2-digit', day: '2-digit' }).formatToParts(new Date(g.startsAt));
     const part = t => parts.find(p => p.type === t).value;
-    const cents = g.event?.priceCents ?? g.gamePriceCents ?? DEFAULT_PRICE * 100;
     const lines = [`日期：${part('month')}/${part('day')}`, `時間：${fmtTime(g.startsAt)}`,
       `劇本：${g.gameTitle || '店家推薦' + (g.preferences?.length ? '（' + g.preferences.join('、') + '）' : '')}`,
-      `價格：${Math.round(cents / 100)}$`, `人數：${g.gamePlayersLabel || g.capacity + '人'}`,
+      `價格：${priceText(g, venue, minutes)}`, `人數：${g.gamePlayersLabel || g.capacity + '人'}`,
       `地址：${info ? info.address : venue}`];
     if (info) info.maps.forEach(([label, link]) => { if (label) lines.push(label); lines.push(link); });
     const readable = u => { try { return decodeURI(u); } catch { return u; } };
@@ -1097,6 +1110,8 @@
       });
     }
     if (g.isOrganizer && g.status === 'recruiting') {
+      // The script's length may have changed since the group was opened; the invite quotes today's price.
+      const script = g.gameId ? api('/games').then(r => r.games.find(x => x.gameId === g.gameId)).catch(() => null) : null;
       const toPublic = g.visibility !== 'public';
       actions.innerHTML = `${open > 0 ? '<button id="invite">分享到 LINE</button><button class="secondary" id="copyInvite">複製邀請訊息</button><button class="secondary" id="reserve">幫朋友保留位子</button>' : ''}
         <button class="secondary" id="venueEdit">更改場地</button>
@@ -1113,7 +1128,7 @@
       document.getElementById('invite')?.addEventListener('click', async e => {
         busy(e.target, true);
         try { const { token } = await api(`/groups/${id}/share-link`, { method: 'POST' });
-          await share(inviteText(g, inviteUrl(token))); }
+          await share(inviteText(g, inviteUrl(token), (await script)?.durationMinutes)); }
         catch (x) { if (x.message !== 'reauth') err(message(x.code)); }
         busy(e.target, false);
       });
@@ -1121,7 +1136,7 @@
         const btn = e.target;
         busy(btn, true);
         try { const { token } = await api(`/groups/${id}/share-link`, { method: 'POST' });
-          const ok = await copyText(inviteText(g, inviteUrl(token)));
+          const ok = await copyText(inviteText(g, inviteUrl(token), (await script)?.durationMinutes));
           busy(btn, false);
           btn.textContent = ok ? '已複製，貼到群組就好' : '複製失敗，請改用「分享到 LINE」';
           setTimeout(() => { btn.textContent = '複製邀請訊息'; }, 2500); }
@@ -1161,7 +1176,7 @@
   }
 
   // ---- Store panel: confirm a group, or retry writing it to Google Calendar ------------
-  const DEFAULT_PRICE = 400, DEFAULT_DM = '海星', VENUES = ['南港', '北車', '新竹交大'];
+  const DEFAULT_DM = '海星', VENUES = ['南港', '北車', '新竹交大'];
   async function renderStorePanel(g, id) {
     const box = document.getElementById('store');
     if (g.status === 'cancelled' && g.event) {
@@ -1241,7 +1256,7 @@
       ${g.filled < g.capacity ? `<div class="muted">目前 ${g.filled}/${g.capacity} 人。成團後邀請連結就不能再加入新成員。</div>` : ''}
       <label class="muted">劇本</label><select id="cGame"><option value="">請選擇</option>${fitting.map(x =>
         `<option value="${esc(x.gameId)}" ${x.gameId === g.gameId ? 'selected' : ''}>${esc(x.title)}（${esc(hours(x.durationMinutes))}${esc(playedNote(x))}）</option>`).join('')}</select>
-      <label class="muted">每人價格（元）</label><input type="text" id="cPrice" inputmode="numeric" value="${DEFAULT_PRICE}">
+      <label class="muted">每人價格（元，含場地費）</label><input type="text" id="cPrice" inputmode="numeric"><div id="cPriceNote" class="muted"></div>
       <label class="muted">場地（主揪選的：${esc(venueLabel(gv))}）</label><select id="cVenue">${VENUES.map(v => `<option ${v === gv ? 'selected' : ''}>${esc(v)}</option>`).join('')}<option value="" ${VENUES.includes(gv) ? '' : 'selected'}>自選場地</option></select>
       <input type="text" id="cVenueOther" maxlength="200" placeholder="輸入場地名稱或地址" value="${VENUES.includes(gv) ? '' : esc(gv)}" ${VENUES.includes(gv) ? 'hidden' : ''}>
       <label class="muted">DM</label><input type="text" id="cDm" value="${esc(DEFAULT_DM)}" maxlength="100">
@@ -1252,8 +1267,16 @@
       const held = (Date.parse(g.endsAt) - Date.parse(g.startsAt)) / 60000;
       $('cHint').textContent = !x ? '' : x.durationMinutes > held ? `這本 ${hours(x.durationMinutes)}，比保留的 ${hours(held)} 長，會檢查後面時間是否空著再延長。`
         : x.durationMinutes < held ? `這本 ${hours(x.durationMinutes)}，多保留的時間會釋出。` : ''; };
-    $('cGame').onchange = hint; hint();
-    $('cVenue').onchange = () => { $('cVenueOther').hidden = $('cVenue').value !== ''; if (!$('cVenueOther').hidden) $('cVenueOther').focus(); };
+    // 價格先帶定價，換劇本或場地會跟著變；店家自己填過就不再蓋掉（清空後又會自動帶入）。
+    let ownPrice = false;
+    const paintPrice = () => { const x = fitting.find(y => y.gameId === $('cGame').value), at = $('cVenue').value;
+      const { base, fee, total } = quote(x?.durationMinutes, at);
+      if (!ownPrice) $('cPrice').value = x ? total : '';
+      $('cPriceNote').textContent = !x ? '選好劇本後會自動帶入定價。' : `定價：${hours(x.durationMinutes)} ${base} 元`
+        + (fee === null ? '，自選場地的場地費請自行加上。' : `＋${venueLabel(at)}場地費 ${fee} 元。`); };
+    $('cPrice').oninput = () => { ownPrice = $('cPrice').value.trim() !== ''; };
+    $('cGame').onchange = () => { hint(); paintPrice(); }; $('cGame').onchange();
+    $('cVenue').onchange = () => { paintPrice(); $('cVenueOther').hidden = $('cVenue').value !== ''; if (!$('cVenueOther').hidden) $('cVenueOther').focus(); };
     const venue = () => $('cVenue').value || $('cVenueOther').value.trim();
     $('cGo').onclick = async e => {
       const err = t => { $('cErr').textContent = t; $('cErr').hidden = false; };
