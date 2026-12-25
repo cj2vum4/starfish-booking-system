@@ -336,17 +336,37 @@
         : '<div class="card muted">還沒有紀錄。玩完第一場後，店家記錄出席或你填了玩本記錄，就會出現在這裡。</div>'}
       <div class="card stack"><b>填玩本記錄拿點數</b>
         <div class="muted">心得、角色與點數記在海星網站的玩本記錄，每次請用同一個名字填寫。</div>
-        <button data-site="新增玩本記錄.html">填寫玩本記錄</button>
+        <button id="hSurvey">填寫玩本記錄</button>
         <button class="secondary" data-site="榮譽牆.html">看榮譽牆與點數</button></div>
       <button class="secondary" onclick="location.hash='#/'">回首頁</button>`);
+    document.getElementById('hSurvey').onclick = () => go('#/survey');
     bindSiteLinks();
   }
 
   // ---- Website pages and the phase-1 pages behind the Rich Menu ------------------------
   const SITE = 'https://cj2vum4.github.io/starfishlarp/';
+  // 榮譽牆帶 ?name=：網站直接選到這位玩家的檔案（starfishlarp 7efe356）。名字＝綁定或自己取的名字，審核中用申請的名字；
+  // 讀不到就照舊打開不帶名字的榮譽牆。每次打開 LIFF 只問一次。
+  let recordNameP = null;
+  const myRecordName = () => recordNameP ??= api('/me/survey').then(d => d.recordName || d.pendingName || '')
+    .catch(e => { recordNameP = null; if (e.message === 'reauth') throw e; return ''; });
+  const wallUrl = name => SITE + encodeURIComponent('榮譽牆.html') + (name ? '?name=' + encodeURIComponent(name) : '');
   function bindSiteLinks() {
-    document.querySelectorAll('[data-site]').forEach(b => b.onclick = () =>
-      liff.openWindow({ url: SITE + encodeURIComponent(b.dataset.site), external: false }));
+    const wall = document.querySelectorAll('[data-site="榮譽牆.html"]');
+    if (wall.length) myRecordName().catch(() => {});  // start early so the tap opens at once
+    document.querySelectorAll('[data-site]').forEach(b => b.onclick = async () => {
+      if (b.dataset.site !== '榮譽牆.html') return liff.openWindow({ url: SITE + encodeURIComponent(b.dataset.site), external: false });
+      let name = '';
+      try { name = await myRecordName(); } catch (_) { return; }
+      liff.openWindow({ url: wallUrl(name), external: false });
+    });
+  }
+  // ?view=wall（老玩家選單的「榮譽牆」）：帶著名字轉到網站榮譽牆。
+  async function showWall() {
+    render(`<h2>榮譽牆</h2><div class="card">讀取中…</div>`);
+    let name = '';
+    try { name = await myRecordName(); } catch (_) { return; }
+    location.replace(wallUrl(name));
   }
   const homeBtn = `<button class="secondary" onclick="location.hash='#/'">回首頁</button>`;
 
@@ -448,6 +468,7 @@
       busy(e.target, true); err.hidden = true;
       try {
         const { recordName } = await api('/me/survey/name', { method: 'POST', body: { name: document.getElementById('sName').value } });
+        recordNameP = Promise.resolve(recordName);
         location.replace(surveyUrl(recordName));
       } catch (x) {
         if (x.message === 'reauth') return;
@@ -1803,6 +1824,7 @@
     if (h === '#/veteran') return showVeteran();
     if (h === '#/card') return showCard();
     if (h === '#/survey') return showSurvey();
+    if (h === '#/wall') return showWall();
     if (h === '#/admin' && me.isAdmin) return showAdmin();
     if (h === '#/bindings' && me.isAdmin) return showBindings();
     if (h === '#/surveys' && me.isAdmin) return showSurveys();
@@ -1831,14 +1853,14 @@
       if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
       const entry = location.href;  // before the rewrites below: a login round trip must come back with ?game= etc.
       // Invite links arrive as ?invite=...; move the token into the hash and out of the address bar.
-      // Rich Menu, website and notification links: ?view=open|create|history|guide|veteran|card|bindings|surveys|…
+      // Rich Menu, website and notification links: ?view=open|create|history|guide|veteran|card|wall|bindings|surveys|…
       // (bindings, surveys, records, admin, redemptions, players, reviews: store only); none = 首頁（劇本預約＋我的揪團）.
       // ?game=<scripts.js id> preselects a script in the create flow ("預約這本" on the website).
       const params = new URLSearchParams(location.search);
       const view = params.get('view');
       // Links from before 玩本心得 moved back to the website form land on the history page.
       if (params.get('review')) history.replaceState(null, '', location.pathname + '#/history');
-      const views = ['open', 'create', 'history', 'guide', 'veteran', 'card', 'survey', 'bindings', 'surveys', 'records', 'admin', 'redemptions', 'players', 'reviews'];
+      const views = ['open', 'create', 'history', 'guide', 'veteran', 'card', 'survey', 'wall', 'bindings', 'surveys', 'records', 'admin', 'redemptions', 'players', 'reviews'];
       if (views.includes(view)) history.replaceState(null, '', location.pathname + '#/' + view);
       // 角色問卷收齊的通知：?view=surveys&script=<劇本>&date=<遊玩日期> 直接打開那一場的配對建議。
       const surveyScript = view === 'surveys' ? params.get('script') : null, surveyDate = params.get('date');

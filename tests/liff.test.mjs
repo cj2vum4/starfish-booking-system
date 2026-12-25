@@ -83,3 +83,13 @@ test('every error the store-points functions (0039) raise has a message on the L
   assert.ok(codes.size > 10);
   for (const code of codes) assert.ok(new RegExp(String.raw`\b${code}: '`).test(html), `${code} has no message in ERRORS`);
 });
+
+test('榮譽牆 opened from LINE carries the player\'s name (?name=, starfishlarp 7efe356)', () => {
+  const SITE = 'https://cj2vum4.github.io/starfishlarp/';
+  const body = /const wallUrl = (.+);\n/.exec(html)[1];
+  const wallUrl = new Function('SITE', `return ${body}`)(SITE);
+  assert.equal(wallUrl('小 海星'), SITE + encodeURIComponent('榮譽牆.html') + '?name=' + encodeURIComponent('小 海星'));
+  assert.equal(wallUrl(''), SITE + encodeURIComponent('榮譽牆.html'), 'no name known: the plain wall, as before');
+  assert.match(html, /b\.dataset\.site !== '榮譽牆\.html'/, 'the in-app 看榮譽牆 buttons go through wallUrl');
+  assert.ok(!html.includes('data-site="新增玩本記錄.html"'), 'the play-record form opens through #/survey, which fills the name');
+});
